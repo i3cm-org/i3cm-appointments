@@ -71,7 +71,8 @@ fn assigned(
     room: &str,
     holder: &str,
 ) -> Result<Vec<String>, String> {
-    let found = all(sys, ASSIGNMENT, &format!("profile = '{profile}'"), 100_000)?;
+    let wh = format!("profile = '{profile}'");
+    let found = all(sys, ASSIGNMENT, &wh, usize::MAX)?;
     Ok(found
         .iter()
         .filter(|a| {

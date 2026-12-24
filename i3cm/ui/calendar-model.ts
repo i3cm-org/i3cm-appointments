@@ -1,6 +1,8 @@
 // The data behind the calendar page, without DOM. Everything comes from the module's data sources
 // with the caller's rights.
 
+import { fetchAll } from "@i3cm/ui";
+
 /** The caller's authenticated fetch (the frame's `api`): resolves with the response, rejects on errors. */
 export type Fetch = (path: string, init?: RequestInit) => Promise<{ json(): Promise<unknown> }>;
 
@@ -90,17 +92,28 @@ export function agenda(api: Fetch, from: Date, to: Date): Promise<{ calendar: st
 }
 
 /** The calendars of the directory, by name, without the caller's own. */
-export async function directory(api: Fetch, own: string | null): Promise<CalendarName[]> {
-  const rows = (await (await api("/v1/types/appointments%3ACalendar/objects?limit=1000")).json()) as { id: string; displayName?: string }[];
-  return rows.filter((r) => r.id !== own).map((r) => ({ id: r.id, name: r.displayName ?? r.id })).sort((a, b) => a.name.localeCompare(b.name));
+export async function directory(api: Fetch, own: string | null): Promise<{ calendars: CalendarName[]; truncated: boolean }> {
+  const { items, truncated } = await fetchAll(api as Parameters<typeof fetchAll>[0], "/v1/types/appointments%3ACalendar/objects");
+  const rows = items as { id: string; displayName?: string }[];
+  const calendars = rows.filter((r) => r.id !== own).map((r) => ({ id: r.id, name: r.displayName ?? r.id })).sort((a, b) => a.name.localeCompare(b.name));
+  return { calendars, truncated };
 }
 
 /** What the form for a new appointment holds: a local day and local times, or whole days. */
 export interface Draft { title: string; day: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[] }
 
-/** The period of a draft; `null` when it ends before it starts or is incomplete. */
+/** Whether the local times of a draft exist on its day: when summer time begins, an hour does not. */
+export function exists(d: Draft): boolean {
+  if (d.allDay || !d.day) return true;
+  return [d.from, d.until].every((t) => {
+    const at = new Date(`${d.day}T${t}`);
+    return !t || Number.isNaN(at.getTime()) || `${pad(at.getHours())}:${pad(at.getMinutes())}` === t.slice(0, 5);
+  });
+}
+
+/** The period of a draft; `null` when it is incomplete, ends before it starts or does not exist. */
 export function periodOf(d: Draft): Period | null {
-  if (!d.day) return null;
+  if (!d.day || !exists(d)) return null;
   if (d.allDay) return { firstDay: d.day, lastDay: d.day };
   const [start, end] = [new Date(`${d.day}T${d.from}`), new Date(`${d.day}T${d.until}`)];
   if (!(start < end)) return null;
@@ -121,13 +134,31 @@ export function request(d: Draft, zone: string): object | null {
 
 /** Which calendars are busy during a period (whole days count for appointments with times too). */
 export function clashes(p: Period, calendars: { calendar: string; busy: Period[] }[]): string[] {
-  const hit = (b: Period) => {
-    if ("start" in p && "start" in b) return b.start < p.end && b.end > p.start;
-    const [[a, z], [c, y]] = [daysOf(p), daysOf(b)];
-    return c <= z && y >= a;
-  };
   // both sides as the same form of UTC, so that they compare as text
   const utc = (x: Period): Period => ("start" in x ? { start: new Date(x.start).toISOString(), end: new Date(x.end).toISOString() } : x);
-  p = utc(p);
+  const asked = utc(p);
+  const hit = (b: Period) => {
+    if ("start" in asked && "start" in b) return b.start < asked.end && b.end > asked.start;
+    const [[a, z], [c, y]] = [daysOf(asked), daysOf(b)];
+    return c <= z && y >= a;
+  };
   return calendars.filter((c) => c.busy.map(utc).some(hit)).map((c) => c.calendar);
+}
+
+/** Calendars per request of `busyData` (the module's limit). */
+export const CHUNK = 50;
+
+/** Which attendees of a draft are busy at its time; none while the time is incomplete. */
+export async function busyDuring(api: Fetch, d: Draft): Promise<string[]> {
+  const p = periodOf(d);
+  if (!p) return [];
+  const from = "start" in p ? p.start : new Date(`${p.firstDay}T00:00:00`).toISOString();
+  const next = "lastDay" in p ? plus(new Date(`${p.lastDay}T00:00:00`), 1) : null;
+  const to = next ? next.toISOString() : (p as { end: string }).end;
+  const busy: string[] = [];
+  for (let i = 0; i < d.attendees.length; i += CHUNK) {
+    const r = await op<{ calendars: { calendar: string; busy: Period[] }[] }>(api, "busyData", { calendars: d.attendees.slice(i, i + CHUNK), from, to });
+    busy.push(...clashes(p, r.calendars));
+  }
+  return busy;
 }

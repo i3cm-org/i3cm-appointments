@@ -36,7 +36,7 @@ fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>
 }
 
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
-/// invitation that still stands. Only the answers in `given` are read.
+/// invitation that still stands.
 fn answers(
     host: &dyn Host,
     view: &Value,

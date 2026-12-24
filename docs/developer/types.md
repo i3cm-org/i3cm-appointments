@@ -2,7 +2,7 @@
 
 | Type | What it is |
 |---|---|
-| `appointments:Calendar` | the calendar of an account or a group, at most one each; written by the module only |
+| `appointments:Calendar` | the calendar of an account or a group (`group`), at most one each; written by the module only |
 | `appointments:Appointment` | an appointment or a series |
 | `appointments:Answer` | part of an appointment: what one attendee answered; written by the module only |
 | `appointments:Guest` | part of an appointment: a participant without an account |
