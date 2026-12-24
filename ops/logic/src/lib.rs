@@ -189,7 +189,7 @@ pub(crate) fn all(host: &dyn Host, t: &str, wh: &str, max: usize) -> Result<Vec<
                 "appointments.too_many",
                 409,
                 "too many appointments to compute",
-                "Ask for a shorter period.",
+                "Ask for a shorter period; series without an end count in every period.",
                 json!({ "max": max }),
             ));
         }

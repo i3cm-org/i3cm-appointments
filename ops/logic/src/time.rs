@@ -48,6 +48,7 @@ pub struct Window {
     pub to: DateTime<Utc>,
     pub first: NaiveDate,
     pub last: NaiveDate,
+    pub zone: Tz,
 }
 
 impl Window {
@@ -72,6 +73,7 @@ impl Window {
             last: (to - Duration::seconds(1))
                 .with_timezone(&zone)
                 .date_naive(),
+            zone,
         })
     }
 
@@ -362,7 +364,18 @@ impl Times {
                 let long = end - start;
                 Box::new(
                     rule.days(local.date(), near)
-                        .map(move |d| (d, instant(zone, d.and_time(local.time()))))
+                        .map(move |d| {
+                            // the start itself: an hour that exists twice does not tell which it is
+                            let own = d == local.date();
+                            (
+                                d,
+                                if own {
+                                    start
+                                } else {
+                                    instant(zone, d.and_time(local.time()))
+                                },
+                            )
+                        })
                         .take_while(move |(d, t)| match rule.until {
                             Some(Until::Day(u)) => *d <= u,
                             Some(Until::Instant(u)) => *t <= u,
@@ -388,6 +401,28 @@ impl Times {
             })
             .filter(|s| w.meets(s) && !self.skipped.contains(&s.key()))
             .collect()
+    }
+
+    /// Where a series is cut so that nothing takes place from `from` on, a time or a day: the first
+    /// start that is too late, in the form of `skipped`, and the end of the rule. `None` for
+    /// something else, or when nothing would be left.
+    pub fn cut(&self, from: &str) -> Option<(String, String)> {
+        let v = Value::String(from.to_string());
+        let (at, on) = (time(Some(&v)), day(Some(&v)));
+        let zone = self.zone.unwrap_or(Tz::UTC);
+        match self.base {
+            Span::Timed { start, .. } => {
+                let at =
+                    at.or_else(|| Some(instant(zone, on?.and_time(chrono::NaiveTime::MIN))))?;
+                let last = at - Duration::seconds(1);
+                (last >= start).then(|| (stamp(at), last.format("%Y%m%dT%H%M%SZ").to_string()))
+            }
+            Span::Days { first, .. } => {
+                let on = on?;
+                (on > first)
+                    .then(|| Some((on.to_string(), on.pred_opt()?.format("%Y%m%d").to_string())))?
+            }
+        }
     }
 
     /// The occurrence that starts at `key`, unless it is left out already.

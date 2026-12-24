@@ -5,7 +5,6 @@ use crate::{
     ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids,
     link, local, not_an_appointment, param, text, written_by_module,
 };
-use chrono::Duration;
 use serde_json::{Map, Value, json};
 
 /// The attributes that make up when an appointment takes place. Writing one of them asks everyone
@@ -106,6 +105,19 @@ pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": created(&out, &a)? }))
 }
 
+fn may_change(host: &dyn Host, id: &str) -> Result<(), String> {
+    if host.may(id, "write")? {
+        return Ok(());
+    }
+    Err(error(
+        "appointments.not_organizer",
+        409,
+        "only whoever invites changes the appointment",
+        "Answer the invitation instead.",
+        json!({}),
+    ))
+}
+
 /// A series the caller may write, its times, and the occurrence at `key`.
 fn occurrence(host: &dyn Host, params: &Value, key: &str) -> Result<(Value, Times, Span), String> {
     let id = param(params, "id")?;
@@ -121,15 +133,7 @@ fn occurrence(host: &dyn Host, params: &Value, key: &str) -> Result<(Value, Time
             json!({ "start": key }),
         )
     })?;
-    if !host.may(id, "write")? {
-        return Err(error(
-            "appointments.not_organizer",
-            409,
-            "only whoever invites changes the appointment",
-            "Answer the invitation instead.",
-            json!({}),
-        ));
-    }
+    may_change(host, id)?;
     Ok((view, times, span))
 }
 
@@ -203,34 +207,39 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
 /// moved on their own cancelled. The module's account writes the rule, so the time does not count
 /// as changed and the answers stay valid.
 pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    let (view, times, span) = occurrence(host, params, "from")?;
-    let id = view["id"].as_str().unwrap_or_default();
+    let id = param(params, "id")?;
+    let view = host.get(id)?;
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
-    if span.key() == times.base.key() {
+    let times = Times::read(a)?;
+    may_change(host, id)?;
+    let Some(old) = &times.rule else {
         return Err(error(
-            "appointments.nothing_left",
+            "appointments.no_series",
             409,
-            "the series would have no occurrence",
+            "the appointment does not repeat",
             "Cancel it: set status to cancelled.",
             json!({}),
         ));
-    }
-    let until = match span {
-        Span::Timed { start, .. } => (start - Duration::seconds(1))
-            .format("%Y%m%dT%H%M%SZ")
-            .to_string(),
-        Span::Days { first, .. } => first
-            .pred_opt()
-            .unwrap_or(first)
-            .format("%Y%m%d")
-            .to_string(),
     };
-    let rule = times
-        .rule
-        .as_ref()
-        .ok_or_else(not_an_appointment)?
-        .text(Some(&until));
+    let from = param(params, "from")?;
+    let (cut, until) = times.cut(from).ok_or_else(|| {
+        error(
+            "appointments.nothing_left",
+            409,
+            "the series cannot end there",
+            "Pass a time or a day after its first occurrence, or cancel it: set status to cancelled.",
+            json!({ "from": from }),
+        )
+    })?;
+    // a series that ends earlier anyway keeps its end; COUNT may end it earlier as well
+    let mut rule = old.text(Some(&until));
     let mut ended = a.clone();
+    ended.insert("recurrence".into(), json!(rule));
+    if let (Some(new), Some(over)) = (Times::read(&ended)?.series_end(), times.series_end())
+        && over <= new
+    {
+        rule = text(a, "recurrence").unwrap_or_default().to_string();
+    }
     ended.insert("recurrence".into(), json!(rule));
     // occurrences left out after the end have nothing left to leave out, but do no harm
     let over = Times::read(&ended)?.series_end().map(stamp);
@@ -240,7 +249,7 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let Some(m) = attrs(&v, APPOINTMENT) else {
             continue;
         };
-        let after = text(m, "originalStart").is_some_and(|k| k >= span.key().as_str());
+        let after = text(m, "originalStart").is_some_and(|k| k >= cut.as_str());
         if after
             && text(m, "status") != Some("cancelled")
             && first(&v, "organizer") == first(&view, "organizer")

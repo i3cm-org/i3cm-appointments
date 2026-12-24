@@ -262,6 +262,14 @@ impl Host for K {
             .filter_map(|id| self.view(id))
             .filter(|v| wh != "owner = %me" || self.holders().contains(&first(v, "owner").unwrap()))
             .filter(|v| {
+                !wh.starts_with("profile = ")
+                    || wh
+                        == format!(
+                            "profile = '{}'",
+                            attrs(v, t).unwrap()["profile"].as_str().unwrap()
+                        )
+            })
+            .filter(|v| {
                 !wh.contains("status != 'cancelled'")
                     || attrs(v, t).unwrap()["status"] != "cancelled"
             })
@@ -1184,5 +1192,72 @@ fn a_whole_day_file_names_the_day_after() {
     assert!(
         f.contains("DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270107\r\n"),
         "{f}"
+    );
+}
+
+#[test]
+fn a_series_ends_at_any_day() {
+    let (k, [_, ben, ..]) = office();
+    let id = meet(&k, &[&ben], json!({ "recurrence": "FREQ=DAILY" }));
+    k.call(
+        "skipOccurrence",
+        json!({ "id": id, "start": "2027-01-07T09:00:00Z" }),
+    )
+    .unwrap();
+    // the first occurrence that falls away is one left out already
+    let end = |from: &str| k.call("endSeries", json!({ "id": id, "from": from }));
+    assert_eq!(
+        end("2027-01-07").unwrap()["recurrence"],
+        "FREQ=DAILY;UNTIL=20270106T225959Z"
+    );
+    // a later end does not bring occurrences back
+    assert_eq!(
+        end("2027-02-01").unwrap()["recurrence"],
+        "FREQ=DAILY;UNTIL=20270106T225959Z"
+    );
+    assert_eq!(error_of(end("2027-01-05")), "appointments.nothing_left");
+    assert_eq!(error_of(end("soon")), "appointments.nothing_left");
+    let one = meet(&k, &[], json!({}));
+    assert_eq!(
+        error_of(k.call("endSeries", json!({ "id": one, "from": "2027-02-01" }))),
+        "appointments.no_series"
+    );
+    let days = k.call("schedule", json!({ "title": "x", "firstDay": "2027-01-05", "lastDay": "2027-01-05", "recurrence": "FREQ=WEEKLY" })).unwrap()["id"].clone();
+    assert_eq!(
+        k.call("endSeries", json!({ "id": days, "from": "2027-02-01" }))
+            .unwrap()["recurrence"],
+        "FREQ=WEEKLY;UNTIL=20270131"
+    );
+}
+
+#[test]
+fn a_series_may_begin_in_the_hour_that_exists_twice() {
+    // the second 2:30 of the night
+    let t = times(
+        json!({ "start": "2026-10-25T01:30:00Z", "end": "2026-10-25T02:00:00Z", "zone": "Europe/Berlin", "recurrence": "FREQ=DAILY" }),
+    );
+    assert_eq!(
+        starts(&t, "2026-10-24T00:00:00Z", "2026-10-27T00:00:00Z"),
+        ["2026-10-25T01:30:00Z", "2026-10-26T01:30:00Z"]
+    );
+}
+
+#[test]
+fn an_appointment_nobody_can_read_hides_no_busy_times() {
+    let (k, [anna, ben, ..]) = office();
+    let broken = meet(&k, &[&ben], json!({}));
+    meet(&k, &[], json!({}));
+    k.w.borrow_mut()
+        .objects
+        .get_mut(&broken)
+        .unwrap()
+        .types
+        .get_mut(APPOINTMENT)
+        .unwrap()
+        .insert("zone".into(), json!("Gone/Zone"));
+    assert_eq!(busy_of(&k, &anna, FROM, TO).as_array().unwrap().len(), 1);
+    assert!(
+        k.call("agendaData", json!({ "from": FROM, "to": TO }))
+            .is_ok()
     );
 }

@@ -19,9 +19,11 @@ documents and mail as basic functions. This module needs only the base.
 - **Series.** A series is one appointment with a rule. One occurrence can be left out or moved, and a
   series ends at a day without touching what took place.
 - **Sharing.** Whoever wants to show more shares what they organize with a colleague or a group.
+- **A calendar page.** Week and month, answers to invitations, and a form for a new appointment that
+  names who is busy at that time.
 - **Calendar files.** An appointment can be read as an iCalendar file.
 
-Not there yet: a calendar page, mail to guests, reminders, synchronisation with calendars outside.
+Not there yet: mail to guests, deadlines of tasks in the calendar, reminders, synchronisation with calendars outside.
 
 ## Documentation
 
@@ -35,6 +37,13 @@ Not there yet: a calendar page, mail to guests, reminders, synchronisation with 
 cd ops
 cargo test -p appointments-logic
 cargo build --release --target wasm32-wasip2
+```
+
+The tests of the calendar page need the frame of the kernel:
+
+```sh
+I3CM_FRAME_UI=<kernel>/ui TZ=Europe/Berlin node --experimental-strip-types \
+  --import ./test/ui/frame-hook.mjs --test test/ui/*.test.mjs
 ```
 
 Checking and packing the module needs a checkout of the kernel, see "Module repos" in its developer

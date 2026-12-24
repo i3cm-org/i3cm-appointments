@@ -10,7 +10,7 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 | `schedule` | `title`, a time, `attendees`?, `guests`? (`[{name, email?}]`), `description`?, `location`?, `zone`?, `recurrence`?, `concerns`?, `free`?, `tentative`? | creates an appointment in the caller's calendar; at most 200 participants |
 | `skipOccurrence` | `id`, `start` | leaves out one occurrence of a series |
 | `changeOccurrence` | `id`, `originalStart`, the new time, `title`?, `description`?, `location`? | moves one occurrence; everyone answers it anew |
-| `endSeries` | `id`, `from` (the first occurrence that no longer takes place) | ends the series before it and cancels the occurrences from then on that were moved on their own |
+| `endSeries` | `id`, `from` (a day or a time after the first occurrence) | ends the series before it and cancels the occurrences from then on that were moved on their own |
 | `respond` | `id`, `reply` (`accepted`, `tentative`, `declined`), `comment`? | answers an invitation of the caller or of one of its groups |
 
 `openCalendar`, `openCalendarFor`, `shareCalendar`, `unshareCalendar`, `endSeries` and `respond` run only
@@ -24,7 +24,7 @@ nobody else takes part.
 | Data source | Parameters | Answer |
 |---|---|---|
 | `busyData` | `calendars` (1 to 50), `from`, `to` | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
-| `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{items: [...]}`: the occurrences in the caller's calendars, with `reply` and `outstanding` |
+| `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{calendar, items: [...]}`: the caller's own calendar (`null` without one) and the occurrences in the caller's calendars, with `reply` and `outstanding` |
 | `calendarFileData` | `id` | `{mediaType, text}`: an iCalendar file (RFC 5545) |
 
 A period is at most 92 days long. A computation covers at most 2000 appointments of the whole tenant that

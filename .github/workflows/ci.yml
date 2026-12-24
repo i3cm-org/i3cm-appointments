@@ -19,6 +19,8 @@ jobs:
       tag-runner: github
       rust-toolchain: stable
       typecat: true
+      # the calendar page against the frame of the checked-out kernel
+      lint-command: I3CM_FRAME_UI="$PWD/.i3cm-kernel/ui" TZ=Europe/Berlin node --experimental-strip-types --import ./test/ui/frame-hook.mjs --test test/ui/*.test.mjs
       # the component crate only builds for wasm32-wasip2; the logic crate holds the tests
       test-command: cargo test --locked -p appointments-logic
       clippy-args: -p appointments-logic --all-targets -- -D warnings

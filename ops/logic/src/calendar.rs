@@ -63,14 +63,30 @@ fn name_of(view: &Value) -> Option<String> {
     text(attrs(view, "base:Account")?, "login").map(String::from)
 }
 
+/// The assignments of a profile of this module at a room to a holder. Asked for by profile: the
+/// holder's own list also names assignments of other modules, which this account cannot read.
+fn assigned(
+    sys: &dyn Host,
+    profile: &str,
+    room: &str,
+    holder: &str,
+) -> Result<Vec<String>, String> {
+    let found = all(sys, ASSIGNMENT, &format!("profile = '{profile}'"), 100_000)?;
+    Ok(found
+        .iter()
+        .filter(|a| {
+            a["rooms"]
+                .as_array()
+                .is_some_and(|r| r.iter().any(|r| r == room))
+                && first(a, "holder").as_deref() == Some(holder)
+        })
+        .filter_map(|a| a["id"].as_str().map(String::from))
+        .collect())
+}
+
 fn assign(sys: &dyn Host, profile: &str, room: &str, holder: &str) -> Result<(), String> {
-    for a in all_ends(sys, holder, "assignments")? {
-        let v = sys.get(&a)?;
-        if v["room"] == room
-            && attrs(&v, ASSIGNMENT).and_then(|x| text(x, "profile")) == Some(profile)
-        {
-            return Ok(());
-        }
+    if !assigned(sys, profile, room, holder)?.is_empty() {
+        return Ok(());
     }
     let a = local("assignment");
     // the kernel takes an assignment only alone in its order
@@ -84,6 +100,10 @@ fn assign(sys: &dyn Host, profile: &str, room: &str, holder: &str) -> Result<(),
 /// Makes what the calendar of `owner` still lacks: the calendar, its rooms, the assignments.
 fn ensure(sys: &dyn Host, owner: &str, name: Option<&str>) -> Result<Value, String> {
     let view = sys.get(owner)?;
+    // by the types the object names: its part shows only to whoever may read exactly that type
+    let group = view["types"]
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t["type"] == "base:Group"));
     let found = all_ends(sys, owner, "calendar")?.into_iter().next();
     let fresh = found.is_none();
     let rooms = sys.rooms()?;
@@ -110,16 +130,12 @@ fn ensure(sys: &dyn Host, owner: &str, name: Option<&str>) -> Result<Value, Stri
                 })?;
             let c = local("calendar");
             let out = sys.order(&json!([
-                { "op": "create", "ref": c, "room": module_room("appointments/directory")?, "types": { CALENDAR: { "name": name } } },
+                { "op": "create", "ref": c, "room": module_room("appointments/directory")?, "types": { CALENDAR: { "name": name, "group": group } } },
                 link("appointments:Calendar.owner", &c, owner),
             ]))?;
             created(&out, &c)?
         }
     };
-    // by the types the object names: its part shows only to whoever may read exactly that type
-    let group = view["types"]
-        .as_array()
-        .is_some_and(|t| t.iter().any(|t| t["type"] == "base:Group"));
     for (end, profile) in [("ownRoom", ORGANIZER), ("invitedRoom", INVITEE)] {
         // a group is invited; it does not invite
         if group && end == "ownRoom" {
@@ -199,14 +215,9 @@ pub fn unshare(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let sys = host.as_carrier("system")?;
     let shared = room(&calendar, "ownRoom")?;
     let mut ended = 0;
-    for a in all_ends(&*sys, &with, "assignments")? {
-        let v = sys.get(&a)?;
-        if v["room"] == shared.as_str()
-            && attrs(&v, ASSIGNMENT).and_then(|x| text(x, "profile")) == Some(READER)
-        {
-            sys.order(&json!([{ "op": "delete", "id": a }]))?;
-            ended += 1;
-        }
+    for a in assigned(&*sys, READER, &shared, &with)? {
+        sys.order(&json!([{ "op": "delete", "id": a }]))?;
+        ended += 1;
     }
     if ended == 0 {
         return Err(error(

@@ -13,6 +13,8 @@ import { Carrier, Room } from "@i3cm/base";
 export class Calendar {
   /** The name shown to others: the person or group. */
   @indexed name!: string;
+  /** The calendar of a group: it is invited, and its members answer one by one. */
+  group!: boolean;
   /** The account or group the calendar belongs to; an owner has at most one. */
   owner!: Ref<Carrier, "calendar", "0..1">;
   /** Set by the module only; missing on the calendar of a group. */
