@@ -1,0 +1,30 @@
+# Operations
+
+Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appointments are named by id.
+
+| Operation | Parameters | What it does |
+|---|---|---|
+| `openCalendar` | `name`? | opens the caller's calendar; again, it changes nothing |
+| `openCalendarFor` | `owner` (account or group), `name`? | the same for others, with the profile `appointments:admin` |
+| `shareCalendar`, `unshareCalendar` | `with` (a calendar) | lets its owner read what the caller organizes, or ends that |
+| `schedule` | `title`, a time, `attendees`?, `guests`? (`[{name, email?}]`), `description`?, `location`?, `zone`?, `recurrence`?, `concerns`?, `free`?, `tentative`? | creates an appointment in the caller's calendar; at most 200 participants |
+| `skipOccurrence` | `id`, `start` | leaves out one occurrence of a series |
+| `changeOccurrence` | `id`, `originalStart`, the new time, `title`?, `description`?, `location`? | moves one occurrence; everyone answers it anew |
+| `endSeries` | `id`, `from` (the first occurrence that no longer takes place) | ends the series before it and cancels occurrences moved to a later time |
+| `respond` | `id`, `reply` (`accepted`, `tentative`, `declined`), `comment`? | answers an invitation of the caller or of one of its groups |
+
+An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
+nobody else takes part.
+
+## Data sources
+
+| Data source | Parameters | Answer |
+|---|---|---|
+| `busyData` | `calendars` (1 to 50), `from`, `to` | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
+| `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{items: [...]}`: the occurrences in the caller's calendars, with `reply` and `outstanding` |
+| `calendarFileData` | `id` | `{mediaType, text}`: an iCalendar file (RFC 5545) |
+
+A period is at most 92 days long. A computation covers at most 2000 appointments, every series of the
+tenant included; beyond that it answers `appointments.too_many`.
+
+In a calendar file a series names its time zone by its IANA name, without a `VTIMEZONE`.

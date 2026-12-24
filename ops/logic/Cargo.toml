@@ -1,0 +1,12 @@
+[package]
+name = "appointments-logic"
+description = "Recurrence, busy times, calendar files and rules of the appointments module, free of host bindings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+chrono-tz = { version = "0.10", default-features = false, features = ["std"] }

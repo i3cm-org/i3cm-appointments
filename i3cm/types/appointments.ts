@@ -1,0 +1,88 @@
+import { ns, indexed, partOf, noFreeze, Ref, Text, DateTime, LocalDate, Int, Enum, Formatted, Recurrence } from "@i3cm/lib";
+import { Carrier, Room } from "@i3cm/base";
+
+/**
+ * The calendar of a person or a group. It lies in the directory room, where members of the module
+ * read it to invite its owner. It has two rooms that only the module sets: `ownRoom` holds the
+ * appointments its owner organizes, `invitedRoom` those the owner is invited to. Whoever owns the
+ * calendar writes in the first and reads in the second. The calendar of a group has only the second:
+ * a group is invited, its members invite and answer from their own calendars.
+ */
+@ns("appointments")
+@noFreeze
+export class Calendar {
+  /** The name shown to others: the person or group. */
+  @indexed name!: string;
+  /** The account or group the calendar belongs to; an owner has at most one. */
+  owner!: Ref<Carrier, "calendar", "0..1">;
+  /** Set by the module only; missing on the calendar of a group. */
+  ownRoom!: Ref<Room, "ownRoomOf", "0..1">;
+  /** Set by the module only; the placement rule `atAttendees` puts invitations here. */
+  invitedRoom!: Ref<Room, "invitedRoomOf", "0..1">;
+}
+
+/**
+ * An appointment. It runs either from `start` to `end` or, all day, from `firstDay` to `lastDay`
+ * (both inclusive), never both. A series is one appointment with a `recurrence`; its occurrences are
+ * computed in `zone`, so that 10 o'clock stays 10 o'clock when summer time starts. The names follow
+ * iCalendar (RFC 5545).
+ */
+@ns("appointments")
+export class Appointment {
+  @indexed title!: string;
+  description?: Text<"MD">;
+  location?: string;
+  @indexed start?: DateTime;
+  @indexed end?: DateTime;
+  @indexed firstDay?: LocalDate;
+  @indexed lastDay?: LocalDate;
+  /** IANA name of the time zone, e.g. `Europe/Berlin`; required for a series with times. */
+  zone?: string;
+  /** `cancelled`: called off; the appointment stays visible as such. */
+  @indexed status!: Enum<"confirmed" | "tentative" | "cancelled">;
+  /** The appointment keeps nobody busy. */
+  free?: boolean;
+  /** Counts the changes of its time; written by the module only. Answers given to an earlier revision are outstanding again. */
+  revision?: Int;
+  recurrence?: Recurrence;
+  /** Starts of occurrences left out: RFC 3339 in UTC, or `YYYY-MM-DD` in an all-day series. */
+  skipped?: string[];
+  /** The start this appointment had in its series, in the form of `skipped`. */
+  originalStart?: string;
+  /** On an occurrence moved on its own: the series it belongs to. */
+  changedFrom?: Ref<Appointment, "changedOccurrences">;
+  organizer!: Ref<Calendar, "organized">;
+  attendees!: Ref<Calendar, "invitations">[];
+  /**
+   * What the appointment is about: ids of a project, a document, a customer. Ids, not references: a
+   * reference would keep its target from being deleted, by an appointment whoever deletes may not
+   * even see.
+   */
+  @indexed concerns?: string[];
+}
+
+/**
+ * What an attendee answered. Written only by the module (operation `respond`), so that nobody
+ * answers for someone else. It counts for the appointment's `revision` it names.
+ */
+@ns("appointments")
+export class Answer {
+  @partOf appointment!: Ref<Appointment, "answers">;
+  calendar!: Ref<Calendar, "givenAnswers">;
+  @indexed reply!: Enum<"accepted" | "tentative" | "declined">;
+  repliedAt!: DateTime;
+  revision!: Int;
+  comment?: string;
+}
+
+/** An attendee without an account, invited by mail. The answer is written by the module only. */
+@ns("appointments")
+export class Guest {
+  @partOf visit!: Ref<Appointment, "guests">;
+  name!: string;
+  email?: Formatted<"email">;
+  reply?: Enum<"accepted" | "tentative" | "declined">;
+  repliedAt?: DateTime;
+  /** The revision of the appointment the reply was given to. */
+  revision?: Int;
+}

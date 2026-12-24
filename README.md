@@ -1,12 +1,44 @@
 # i3cm-appointments
 
-The appointments module of i3cm.
+The appointments module of i3cm: calendars of people and groups, appointments with several
+participants, answers and series. Other modules may build on it.
 
-i3cm is a base for business applications: it stores versioned objects with rights and
-offers tasks, documents and mail as basic functions. This module will add appointments with
-several participants, for other modules to use. Its scope and its concept are not defined yet.
+i3cm is a base for business applications: it stores versioned objects with rights and offers tasks,
+documents and mail as basic functions. This module needs only the base.
 
-This repository holds the module. Nothing is released yet.
+**State:** in development, nothing is released yet. The module is built against kernel 0.13.
+
+## What it does
+
+- **Calendars.** Everyone who works with appointments opens a calendar. A group may have one too;
+  whoever invites it invites its members.
+- **Invitations.** Attendees see the appointment in their calendar and accept, accept tentatively or
+  decline. Guests without an account are recorded with name and email address.
+- **Busy times.** Colleagues who are not invited see when someone is busy, never why.
+- **New times.** When the time changes, earlier answers no longer count.
+- **Series.** A series is one appointment with a rule. One occurrence can be left out or moved, and a
+  series ends at a day without touching what took place.
+- **Sharing.** Whoever wants to show more shares what they organize with a colleague or a group.
+- **Calendar files.** An appointment can be read as an iCalendar file.
+
+Not there yet: a calendar page, mail to guests, reminders, synchronisation with calendars outside.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Types](docs/developer/types.md) and [operations](docs/developer/operations.md)
+- [Profiles for the tenant administrator](docs/tenant-admin/README.md)
+
+## Building
+
+```sh
+cd ops
+cargo test -p appointments-logic
+cargo build --release --target wasm32-wasip2
+```
+
+Checking and packing the module needs a checkout of the kernel, see "Module repos" in its developer
+documentation.
 
 ## License
 

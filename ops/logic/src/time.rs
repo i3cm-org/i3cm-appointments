@@ -1,0 +1,278 @@
+//! When an appointment takes place: its times, and the occurrences of a series.
+
+use crate::rule::{Rule, Until};
+use crate::{APPOINTMENT, attrs, error, text};
+use chrono::{DateTime, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+
+/// Most days a computation walks through a series before it gives up.
+const MAX_STEPS: usize = 40_000;
+
+/// One time an appointment takes place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Span {
+    Timed { start: DateTime<Utc>, end: DateTime<Utc> },
+    /// Whole days, both inclusive.
+    Days { first: NaiveDate, last: NaiveDate },
+}
+
+impl Span {
+    /// The start as `skipped` and `originalStart` write it.
+    pub fn key(&self) -> String {
+        match self {
+            Span::Timed { start, .. } => stamp(*start),
+            Span::Days { first, .. } => first.to_string(),
+        }
+    }
+
+    pub fn json(&self) -> Value {
+        match self {
+            Span::Timed { start, end } => json!({ "start": stamp(*start), "end": stamp(*end) }),
+            Span::Days { first, last } => json!({ "firstDay": first.to_string(), "lastDay": last.to_string() }),
+        }
+    }
+}
+
+/// A period asked for: points in time, and the days they touch for appointments over whole days.
+#[derive(Debug, Clone, Copy)]
+pub struct Window {
+    pub from: DateTime<Utc>,
+    pub to: DateTime<Utc>,
+    pub first: NaiveDate,
+    pub last: NaiveDate,
+}
+
+impl Window {
+    /// `from` inclusive, `to` exclusive, at most `max_days` long; days counted in `zone`.
+    pub fn read(params: &Value, zone: Tz, max_days: i64) -> Result<Window, String> {
+        let (from, to) = match (time(params.get("from")), time(params.get("to"))) {
+            (Some(a), Some(b)) if a < b && b - a <= Duration::days(max_days) => (a, b),
+            _ => {
+                return Err(error(
+                    "appointments.bad_period",
+                    400,
+                    "the period cannot be used",
+                    "Pass from and to as RFC 3339 times, from before to, not further apart than maxDays.",
+                    json!({ "maxDays": max_days }),
+                ));
+            }
+        };
+        Ok(Window {
+            from,
+            to,
+            first: from.with_timezone(&zone).date_naive(),
+            last: (to - Duration::seconds(1)).with_timezone(&zone).date_naive(),
+        })
+    }
+
+    pub fn meets(&self, s: &Span) -> bool {
+        match s {
+            Span::Timed { start, end } => *start < self.to && *end > self.from,
+            Span::Days { first, last } => *first <= self.last && *last >= self.first,
+        }
+    }
+}
+
+pub fn stamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+pub fn time(v: Option<&Value>) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(v?.as_str()?).ok().map(|t| t.with_timezone(&Utc))
+}
+
+fn day(v: Option<&Value>) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(v?.as_str()?, "%Y-%m-%d").ok()
+}
+
+/// The instant of a wall-clock time. A time summer time leaves out moves forward by the length of
+/// the gap; one that exists twice is the earlier instant.
+pub fn instant(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
+    match zone.from_local_datetime(&local) {
+        LocalResult::Single(t) => t.with_timezone(&Utc),
+        LocalResult::Ambiguous(a, b) => a.min(b).with_timezone(&Utc),
+        LocalResult::None => {
+            // the offset that held before the gap gives the shifted instant
+            let before = local - Duration::hours(3);
+            match zone.from_local_datetime(&before).earliest() {
+                Some(t) => t.with_timezone(&Utc) + Duration::hours(3),
+                None => local.and_utc(),
+            }
+        }
+    }
+}
+
+pub fn zone_named(name: &str) -> Result<Tz, String> {
+    name.parse().map_err(|_| {
+        error(
+            "appointments.bad_zone",
+            400,
+            "the time zone is not known",
+            "Use an IANA name such as Europe/Berlin.",
+            json!({ "zone": name }),
+        )
+    })
+}
+
+/// The times of an appointment, read from its attributes and checked.
+#[derive(Debug, Clone)]
+pub struct Times {
+    pub base: Span,
+    pub rule: Option<Rule>,
+    pub zone: Option<Tz>,
+    pub skipped: Vec<String>,
+}
+
+fn bad_time(description: &str, hint: &str) -> String {
+    error("appointments.bad_time", 409, description, hint, json!({}))
+}
+
+impl Times {
+    pub fn of(view: &Value) -> Result<Times, String> {
+        Self::read(attrs(view, APPOINTMENT).ok_or_else(crate::not_an_appointment)?)
+    }
+
+    pub fn read(a: &Map<String, Value>) -> Result<Times, String> {
+        let set = |k: &str| a.get(k).is_some_and(|v| !v.is_null());
+        let timed = set("start") || set("end");
+        let days = set("firstDay") || set("lastDay");
+        let base = match (timed, days) {
+            (true, false) => match (time(a.get("start")), time(a.get("end"))) {
+                (Some(start), Some(end)) if start < end => Span::Timed { start, end },
+                _ => return Err(bad_time("the appointment does not end after it starts", "Set start and end, end after start.")),
+            },
+            (false, true) => match (day(a.get("firstDay")), day(a.get("lastDay"))) {
+                (Some(first), Some(last)) if first <= last => Span::Days { first, last },
+                _ => return Err(bad_time("the last day lies before the first", "Set firstDay and lastDay, both inclusive.")),
+            },
+            _ => return Err(bad_time("the appointment needs one kind of time", "Set either start and end, or firstDay and lastDay.")),
+        };
+        let zone = text(a, "zone").map(zone_named).transpose()?;
+        let skipped: Vec<String> = a
+            .get("skipped")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
+        let rule = match text(a, "recurrence") {
+            None => None,
+            Some(r) => Some(Rule::parse(r).map_err(|part| {
+                error(
+                    "appointments.bad_rule",
+                    409,
+                    "the recurrence rule cannot be used",
+                    "See the supported rules in docs/developer/types.md.",
+                    json!({ "part": part }),
+                )
+            })?),
+        };
+        let t = Times { base, rule, zone, skipped };
+        t.check_series()?;
+        Ok(t)
+    }
+
+    fn check_series(&self) -> Result<(), String> {
+        if self.rule.is_none() {
+            if !self.skipped.is_empty() {
+                return Err(bad_time("only a series leaves out occurrences", "Clear skipped, or set a recurrence."));
+            }
+            return Ok(());
+        }
+        if matches!(self.base, Span::Timed { .. }) && self.zone.is_none() {
+            return Err(bad_time("a series with times needs a time zone", "Set zone, e.g. Europe/Berlin."));
+        }
+        if self.all().next().map(|s| s.key()) != Some(self.base.key()) {
+            return Err(bad_time(
+                "the series does not begin with its own start",
+                "Let the rule include the day the appointment starts, and UNTIL not lie before it.",
+            ));
+        }
+        Ok(())
+    }
+
+    /// All occurrences in order, the ones left out included. A single appointment has one.
+    fn all(&self) -> Box<dyn Iterator<Item = Span> + '_> {
+        let Some(rule) = &self.rule else {
+            return Box::new(std::iter::once(self.base));
+        };
+        match self.base {
+            Span::Days { first, last } => {
+                let more = (last - first).num_days().unsigned_abs();
+                Box::new(
+                    rule.days(first)
+                        .take_while(move |d| match rule.until {
+                            Some(Until::Day(u)) => *d <= u,
+                            Some(Until::Instant(u)) => *d <= u.date_naive(),
+                            Some(Until::Local(u)) => *d <= u.date(),
+                            None => true,
+                        })
+                        .map_while(move |d| {
+                            Some(Span::Days { first: d, last: d.checked_add_days(Days::new(more))? })
+                        }),
+                )
+            }
+            Span::Timed { start, end } => {
+                let zone = self.zone.unwrap_or(Tz::UTC);
+                let local = start.with_timezone(&zone).naive_local();
+                let long = end - start;
+                Box::new(
+                    rule.days(local.date())
+                        .map(move |d| (d, instant(zone, d.and_time(local.time()))))
+                        .take_while(move |(d, t)| match rule.until {
+                            Some(Until::Day(u)) => *d <= u,
+                            Some(Until::Instant(u)) => *t <= u,
+                            Some(Until::Local(u)) => d.and_time(local.time()) <= u,
+                            None => true,
+                        })
+                        .map(move |(_, t)| Span::Timed { start: t, end: t + long }),
+                )
+            }
+        }
+    }
+
+    /// The occurrences that touch the window, without those left out.
+    pub fn within(&self, w: &Window) -> Vec<Span> {
+        self.all()
+            .take(MAX_STEPS)
+            .take_while(|s| match s {
+                Span::Timed { start, .. } => *start < w.to,
+                Span::Days { first, .. } => *first <= w.last,
+            })
+            .filter(|s| w.meets(s) && !self.skipped.contains(&s.key()))
+            .collect()
+    }
+
+    /// The occurrence that starts at `key`, unless it is left out already.
+    pub fn occurrence(&self, key: &str) -> Option<Span> {
+        self.rule.as_ref()?;
+        let key = normal_key(key)?;
+        if self.skipped.contains(&key) {
+            return None;
+        }
+        // keys of one form sort by time
+        self.all().take(MAX_STEPS).take_while(|s| s.key() <= key).find(|s| s.key() == key)
+    }
+}
+
+/// A start in the form of `skipped`: UTC without fractions, or a day.
+pub fn normal_key(key: &str) -> Option<String> {
+    let v = Value::String(key.to_string());
+    time(Some(&v)).map(stamp).or_else(|| day(Some(&v)).map(|d| d.to_string()))
+}
+
+/// Overlapping and adjoining spans joined, so that the result does not tell how many there are.
+pub fn joined(mut spans: Vec<Span>) -> Vec<Span> {
+    spans.sort_unstable();
+    let mut out: Vec<Span> = vec![];
+    for s in spans {
+        match (out.last_mut(), s) {
+            (Some(Span::Timed { end, .. }), Span::Timed { start, end: e }) if start <= *end => *end = e.max(*end),
+            (Some(Span::Days { last, .. }), Span::Days { first, last: l })
+                if last.succ_opt().is_none_or(|n| first <= n) => *last = l.max(*last),
+            _ => out.push(s),
+        }
+    }
+    out
+}
