@@ -1,0 +1,207 @@
+//! What others and the caller see: busy times without content, and the caller's agenda.
+
+use crate::invite::revision;
+use crate::time::{Span, Times, Window, joined, stamp, zone_named};
+use crate::{
+    ANSWER, APPOINTMENT, CALENDAR, Host, all, attrs, calendar, end, error, first, ids, text,
+};
+use chrono_tz::Tz;
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+
+const MAX_DAYS: i64 = 92;
+const MAX_CALENDARS: usize = 50;
+const MAX_APPOINTMENTS: usize = 2000;
+
+fn window(host: &dyn Host, params: &Value) -> Result<Window, String> {
+    let zone = zone_named(&host.zone()?).unwrap_or(Tz::UTC);
+    Window::read(params, zone, MAX_DAYS)
+}
+
+/// The appointments that may take place in the window; series are all in and computed later.
+fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
+    let when = format!(
+        "((recurrence.exists() and (seriesEnd.empty() or seriesEnd > '{from}')) or (start < '{}' and end > '{from}') or (firstDay <= '{}' and lastDay >= '{}'))",
+        stamp(w.to),
+        w.last,
+        w.first,
+        from = stamp(w.from)
+    );
+    let wh = if cancelled {
+        when
+    } else {
+        format!("status != 'cancelled' and {when}")
+    };
+    all(host, APPOINTMENT, &wh, MAX_APPOINTMENTS)
+}
+
+/// The valid answers of an appointment, by calendar: those given to its current revision, through an
+/// invitation that still stands.
+fn answers(
+    host: &dyn Host,
+    view: &Value,
+    a: &Map<String, Value>,
+    attendees: &[String],
+) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    for x in end(host, view, "answers")? {
+        let x = host.get(&x)?;
+        if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
+            && revision(v) == revision(a)
+            && text(v, "via").is_some_and(|v| attendees.iter().any(|c| c == v))
+        {
+            out.insert(c, text(v, "reply").unwrap_or_default().to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// When calendars are busy. The caller must read the calendars; the times come from the module's
+/// reading account and carry neither ids nor content.
+pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let asked = ids(params, "calendars")?;
+    if asked.is_empty() || asked.len() > MAX_CALENDARS {
+        return Err(error(
+            "appointments.bad_param",
+            400,
+            "pass 1 to 50 calendars",
+            "Pass calendars as a list of ids.",
+            json!({ "max": MAX_CALENDARS }),
+        ));
+    }
+    let w = window(host, params)?;
+    for c in &asked {
+        host.get(c)?;
+    }
+    let sys = host.as_carrier("busy")?;
+    // which attendees are groups: someone of the calendars asked for may have answered for one
+    let mut groups: HashMap<String, bool> = HashMap::new();
+    let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
+    for view in candidates(&*sys, &w, false)? {
+        let Some(a) = attrs(&view, APPOINTMENT) else {
+            continue;
+        };
+        if a.get("free") == Some(&json!(true)) {
+            continue;
+        }
+        // one appointment that cannot be read must not hide everyone's busy times
+        let Ok(at) = Times::read(a).map(|t| t.within(&w)) else {
+            continue;
+        };
+        if at.is_empty() {
+            continue;
+        }
+        let organizer = first(&view, "organizer").unwrap_or_default();
+        let attendees = end(&*sys, &view, "attendees")?;
+        let mut asks = attendees.iter().any(|c| asked.contains(c));
+        for c in &attendees {
+            if asks {
+                break;
+            }
+            asks = match groups.get(c) {
+                Some(g) => *g,
+                None => {
+                    let g = attrs(&sys.get(c)?, CALENDAR).and_then(|x| x.get("group"))
+                        == Some(&json!(true));
+                    groups.insert(c.clone(), g);
+                    g
+                }
+            };
+        }
+        let replies = if asks {
+            answers(&*sys, &view, a, &attendees)?
+        } else {
+            HashMap::new()
+        };
+        for c in &asked {
+            let reply = replies.get(c).map(String::as_str);
+            let taken = if *c == organizer {
+                true
+            } else if attendees.contains(c) {
+                reply != Some("declined")
+            } else {
+                // invited through a group: busy once the person says so
+                matches!(reply, Some("accepted" | "tentative"))
+            };
+            if taken {
+                spans.entry(c).or_default().extend(&at);
+            }
+        }
+    }
+    let out: Vec<Value> = asked
+        .iter()
+        .map(|c| {
+            let busy: Vec<Value> = joined(spans.remove(c.as_str()).unwrap_or_default())
+                .iter()
+                .map(Span::json)
+                .collect();
+            json!({ "calendar": c, "busy": busy })
+        })
+        .collect();
+    Ok(json!({ "calendars": out }))
+}
+
+/// The occurrences of a period in the caller's calendars (its own and those of its groups), or in
+/// the calendars named, with the caller's rights.
+pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let w = window(host, params)?;
+    let calendars = calendar::mine(host)?;
+    let mine: Vec<String> = calendars
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(String::from))
+        .collect();
+    let me = host.me();
+    let own = calendars
+        .into_iter()
+        .find(|c| first(c, "owner").as_deref() == Some(&me))
+        .and_then(|c| c["id"].as_str().map(String::from));
+    let mut of = ids(params, "calendars")?;
+    if of.is_empty() {
+        of.clone_from(&mine);
+    }
+    let mut items = vec![];
+    for view in candidates(host, &w, params["cancelled"] == json!(true))? {
+        let Some(a) = attrs(&view, APPOINTMENT) else {
+            continue;
+        };
+        let organizer = first(&view, "organizer").unwrap_or_default();
+        let attendees = end(host, &view, "attendees")?;
+        if !of.iter().any(|c| *c == organizer || attendees.contains(c)) {
+            continue;
+        }
+        let Ok(times) = Times::read(a) else {
+            continue;
+        };
+        let at = times.within(&w);
+        if at.is_empty() {
+            continue;
+        }
+        let organizes = Some(&organizer) == own.as_ref();
+        let invited = !organizes && attendees.iter().any(|c| mine.contains(c));
+        let reply = match &own {
+            Some(o) if invited => answers(host, &view, a, &attendees)?.remove(o),
+            _ => None,
+        };
+        for s in at {
+            let mut item = json!({
+                "id": view["id"], "title": a.get("title"), "location": a.get("location"), "status": a.get("status"),
+                "series": times.rule.is_some(), "organizer": organizer, "organizes": organizes,
+                "invited": invited, "reply": reply, "outstanding": invited && reply.is_none(), "occurrence": s.key(),
+            });
+            if let (Some(i), Value::Object(t)) = (item.as_object_mut(), s.json()) {
+                i.extend(t);
+            }
+            items.push((s, item));
+        }
+    }
+    let begin = |s: &Span| match s {
+        Span::Timed { start, .. } => (
+            start.with_timezone(&w.zone).date_naive(),
+            1,
+            start.timestamp(),
+        ),
+        Span::Days { first, .. } => (*first, 0, 0),
+    };
+    items.sort_by_key(|(s, _)| begin(s));
+    Ok(json!({ "calendar": own, "items": items.into_iter().map(|(_, i)| i).collect::<Vec<_>>() }))
+}

@@ -1,0 +1,56 @@
+# Architecture
+
+## Rights come from rooms
+
+The kernel's rights carry no conditions; they act at rooms. The module therefore keeps two rooms per
+calendar, below `appointments/calendars`:
+
+| Room | Holds | The owner of the calendar |
+|---|---|---|
+| `ownRoom` | the appointments the owner organizes | reads and writes (`appointments:organizer`) |
+| `invitedRoom` | the appointments the owner is invited to | reads (`appointments:invitee`) |
+
+An appointment is created in the own room of its organizer. The placement rule `atAttendees` places it
+in the invited room of every calendar linked at `attendees`, and takes it out when the link ends. No
+code hands out rights per appointment.
+
+The calendar of a group has an invited room only. Its members read what lies there, and each answers
+with a calendar of their own. Someone who joins the group later sees its earlier invitations as well.
+
+## Who writes what
+
+An organizer has write on the whole appointment, and with it on its parts. Three things must still
+come from the module alone, so hooks compare the writing account with the module's own:
+
+- **answers** (`checkAnswers`): nobody answers for someone else;
+- **`revision`, `seriesEnd` and the answer of a guest** (`guardFields`): nobody makes an old answer valid again;
+- **calendars** (`checkCalendars`).
+
+`checkAppointments` checks the end state of every order that touches an appointment: its times, its
+rule, and that it lies in the own room of its organizer, so that nobody invites in someone else's
+name.
+
+## Answers and revisions
+
+An answer names the `revision` it was given to. The hook `onAppointmentStep` counts `revision` when
+someone writes a time, the zone or the rule. Answers to an earlier revision stay readable and count as
+outstanding. An answer also names the attendee calendar it came through (`via`): it counts only while
+that calendar is still invited. The operation `endSeries` writes the rule as the module's account, so it keeps the
+answers.
+
+## Series are computed
+
+A series is one object. Its occurrences are computed over wall-clock time in `zone`, so 10 o'clock
+stays 10 o'clock when summer time starts. An occurrence moved on its own is an appointment that points
+to the series (`changedFrom`, `originalStart`); the series leaves its original start out (`skipped`).
+
+## Busy times
+
+`busyData` first reads the calendars asked for with the caller's rights. Only then it reads
+appointments, as the account `busy`, which can read and nothing else. It answers joined periods without
+ids, titles or counts.
+
+## `concerns` holds ids
+
+What an appointment is about is kept as ids, not as references. A reference keeps its target from being
+deleted, and whoever wants to delete a document may not even see the appointment that holds it.
