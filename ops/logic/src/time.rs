@@ -94,11 +94,12 @@ pub fn instant(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
         LocalResult::Ambiguous(a, b) => a.min(b).with_timezone(&Utc),
         LocalResult::None => {
             // the offset that held before the gap gives the shifted instant
-            let before = local - Duration::hours(3);
-            match zone.from_local_datetime(&before).earliest() {
-                Some(t) => t.with_timezone(&Utc) + Duration::hours(3),
-                None => local.and_utc(),
-            }
+            // (a zone that changed sides of the date line left out a whole day)
+            [3, 30]
+                .into_iter()
+                .map(Duration::hours)
+                .find_map(|d| Some(zone.from_local_datetime(&(local - d)).earliest()?.with_timezone(&Utc) + d))
+                .unwrap_or_else(|| local.and_utc())
         }
     }
 }
@@ -174,16 +175,21 @@ impl Times {
     }
 
     fn check_series(&self) -> Result<(), String> {
+        let timed = matches!(self.base, Span::Timed { .. });
+        // the exact form only: another spelling would leave out nothing, and any text could follow
+        if self.skipped.iter().any(|k| normal_key(k).as_ref() != Some(k) || k.contains('T') != timed) {
+            return Err(bad_time("skipped names something that is no start", "Write UTC times without fractions, or days in an all-day series."));
+        }
         if self.rule.is_none() {
             if !self.skipped.is_empty() {
                 return Err(bad_time("only a series leaves out occurrences", "Clear skipped, or set a recurrence."));
             }
             return Ok(());
         }
-        if matches!(self.base, Span::Timed { .. }) && self.zone.is_none() {
+        if timed && self.zone.is_none() {
             return Err(bad_time("a series with times needs a time zone", "Set zone, e.g. Europe/Berlin."));
         }
-        if self.all().next().map(|s| s.key()) != Some(self.base.key()) {
+        if self.all(self.first_day()).next().map(|s| s.key()) != Some(self.base.key()) {
             return Err(bad_time(
                 "the series does not begin with its own start",
                 "Let the rule include the day the appointment starts, and UNTIL not lie before it.",
@@ -192,8 +198,82 @@ impl Times {
         Ok(())
     }
 
-    /// All occurrences in order, the ones left out included. A single appointment has one.
-    fn all(&self) -> Box<dyn Iterator<Item = Span> + '_> {
+    /// The day the first occurrence begins, in the zone of the series.
+    fn first_day(&self) -> NaiveDate {
+        match self.base {
+            Span::Timed { start, .. } => start.with_timezone(&self.zone.unwrap_or(Tz::UTC)).date_naive(),
+            Span::Days { first, .. } => first,
+        }
+    }
+
+    /// The day from which on an occurrence can still touch `day`.
+    fn reach(&self, day: NaiveDate) -> NaiveDate {
+        let long = match self.base {
+            Span::Timed { start, end } => (end - start).num_days() + 2,
+            Span::Days { first, last } => (last - first).num_days() + 1,
+        };
+        day.checked_sub_signed(Duration::days(long)).unwrap_or(NaiveDate::MIN)
+    }
+
+    /// The end of the rule in the form of a calendar file: UTC for times, a day for whole days.
+    pub fn until_text(&self) -> Option<String> {
+        let until = self.rule.as_ref()?.until?;
+        let zone = self.zone.unwrap_or(Tz::UTC);
+        Some(match self.base {
+            Span::Days { .. } => match until {
+                Until::Day(d) => d,
+                Until::Local(t) => t.date(),
+                Until::Instant(t) => t.date_naive(),
+            }
+            .format("%Y%m%d")
+            .to_string(),
+            Span::Timed { .. } => match until {
+                Until::Day(d) => instant(zone, d.and_hms_opt(23, 59, 59).unwrap_or_default()),
+                Until::Local(t) => instant(zone, t),
+                Until::Instant(t) => t,
+            }
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string(),
+        })
+    }
+
+    /// When a series with an end is over; `None` for one without, and for a single appointment.
+    pub fn series_end(&self) -> Option<DateTime<Utc>> {
+        let rule = self.rule.as_ref()?;
+        if rule.count.is_none() && rule.until.is_none() {
+            return None;
+        }
+        // near the end only, where the rule allows it
+        let near = match rule.until {
+            Some(Until::Day(d)) => d,
+            Some(Until::Local(t)) => t.date(),
+            Some(Until::Instant(t)) => t.date_naive(),
+            None => self.first_day(),
+        };
+        let back = near.checked_sub_days(Days::new(1500)).unwrap_or(near).max(self.first_day());
+        let walk = |from: NaiveDate| {
+            let mut n = 0;
+            let last = self.all(from).take(MAX_STEPS).inspect(|_| n += 1).last();
+            (last, n)
+        };
+        let (last, n) = match walk(back) {
+            (None, _) => walk(self.first_day()),
+            x => x,
+        };
+        // a series too long to walk through counts as one without an end
+        if n >= MAX_STEPS {
+            return None;
+        }
+        Some(match last? {
+            Span::Timed { end, .. } => end,
+            // days end somewhere on earth half a day later than in UTC
+            Span::Days { last, .. } => last.checked_add_days(Days::new(2))?.and_time(chrono::NaiveTime::MIN).and_utc(),
+        })
+    }
+
+    /// Occurrences in order, the ones left out included; those well before `near` may be missing. A
+    /// single appointment has one.
+    fn all(&self, near: NaiveDate) -> Box<dyn Iterator<Item = Span> + '_> {
         let Some(rule) = &self.rule else {
             return Box::new(std::iter::once(self.base));
         };
@@ -201,7 +281,7 @@ impl Times {
             Span::Days { first, last } => {
                 let more = (last - first).num_days().unsigned_abs();
                 Box::new(
-                    rule.days(first)
+                    rule.days(first, near)
                         .take_while(move |d| match rule.until {
                             Some(Until::Day(u)) => *d <= u,
                             Some(Until::Instant(u)) => *d <= u.date_naive(),
@@ -218,7 +298,7 @@ impl Times {
                 let local = start.with_timezone(&zone).naive_local();
                 let long = end - start;
                 Box::new(
-                    rule.days(local.date())
+                    rule.days(local.date(), near)
                         .map(move |d| (d, instant(zone, d.and_time(local.time()))))
                         .take_while(move |(d, t)| match rule.until {
                             Some(Until::Day(u)) => *d <= u,
@@ -234,7 +314,7 @@ impl Times {
 
     /// The occurrences that touch the window, without those left out.
     pub fn within(&self, w: &Window) -> Vec<Span> {
-        self.all()
+        self.all(self.reach(w.first))
             .take(MAX_STEPS)
             .take_while(|s| match s {
                 Span::Timed { start, .. } => *start < w.to,
@@ -251,8 +331,10 @@ impl Times {
         if self.skipped.contains(&key) {
             return None;
         }
+        let v = Value::String(key.clone());
+        let near = time(Some(&v)).map(|t| t.date_naive()).or_else(|| day(Some(&v)))?;
         // keys of one form sort by time
-        self.all().take(MAX_STEPS).take_while(|s| s.key() <= key).find(|s| s.key() == key)
+        self.all(self.reach(near)).take(MAX_STEPS).take_while(|s| s.key() <= key).find(|s| s.key() == key)
     }
 }
 

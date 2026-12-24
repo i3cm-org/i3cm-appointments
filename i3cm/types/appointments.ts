@@ -16,7 +16,7 @@ export class Calendar {
   /** The account or group the calendar belongs to; an owner has at most one. */
   owner!: Ref<Carrier, "calendar", "0..1">;
   /** Set by the module only; missing on the calendar of a group. */
-  ownRoom!: Ref<Room, "ownRoomOf", "0..1">;
+  ownRoom?: Ref<Room, "ownRoomOf", "0..1">;
   /** Set by the module only; the placement rule `atAttendees` puts invitations here. */
   invitedRoom!: Ref<Room, "invitedRoomOf", "0..1">;
 }
@@ -45,6 +45,8 @@ export class Appointment {
   /** Counts the changes of its time; written by the module only. Answers given to an earlier revision are outstanding again. */
   revision?: Int;
   recurrence?: Recurrence;
+  /** When the last occurrence of a series with an end is over; written by the module only. */
+  @indexed seriesEnd?: DateTime;
   /** Starts of occurrences left out: RFC 3339 in UTC, or `YYYY-MM-DD` in an all-day series. */
   skipped?: string[];
   /** The start this appointment had in its series, in the form of `skipped`. */
@@ -72,6 +74,9 @@ export class Answer {
   @indexed reply!: Enum<"accepted" | "tentative" | "declined">;
   repliedAt!: DateTime;
   revision!: Int;
+  /** The id of the attendee calendar the invitation came through: the own one or that of a group. The
+   *  answer counts while that calendar is still invited. */
+  via!: string;
   comment?: string;
 }
 

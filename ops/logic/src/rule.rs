@@ -201,12 +201,63 @@ impl Rule {
         Some(days)
     }
 
-    /// The days of the series from `first` on, in order, `COUNT` applied and `UNTIL` not. Lazy: take
-    /// only what is needed.
-    pub fn days(&self, first: NaiveDate) -> impl Iterator<Item = NaiveDate> + '_ {
-        (0u32..)
+    /// The rule as text, written anew from what was understood, with the end given.
+    pub fn text(&self, until: Option<&str>) -> String {
+        let mut out = format!(
+            "FREQ={}",
+            match self.freq {
+                Freq::Daily => "DAILY",
+                Freq::Weekly => "WEEKLY",
+                Freq::Monthly => "MONTHLY",
+                Freq::Yearly => "YEARLY",
+            }
+        );
+        if self.interval > 1 {
+            out += &format!(";INTERVAL={}", self.interval);
+        }
+        let day = |(n, d): &(i32, Weekday)| {
+            let d = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][d.num_days_from_monday() as usize];
+            if *n == 0 { d.to_string() } else { format!("{n}{d}") }
+        };
+        for (name, list) in [
+            ("BYDAY", self.by_day.iter().map(day).collect::<Vec<_>>()),
+            ("BYMONTHDAY", self.by_month_day.iter().map(i32::to_string).collect()),
+        ] {
+            if !list.is_empty() {
+                out += &format!(";{name}={}", list.join(","));
+            }
+        }
+        match (until, self.count) {
+            (Some(u), _) => out + ";UNTIL=" + u,
+            (None, Some(c)) => format!("{out};COUNT={c}"),
+            _ => out,
+        }
+    }
+
+    /// The period a computation for `near` may begin with: one before the one `near` lies in. A rule
+    /// with `COUNT` counts from its beginning.
+    fn skip_to(&self, first: NaiveDate, near: NaiveDate) -> u32 {
+        if self.count.is_some() || near <= first {
+            return 0;
+        }
+        let days = (near - first).num_days();
+        let months = i64::from(near.year() - first.year()) * 12 + i64::from(near.month()) - i64::from(first.month());
+        let passed = match self.freq {
+            Freq::Daily => days,
+            Freq::Weekly => days / 7,
+            Freq::Monthly => months,
+            Freq::Yearly => months / 12,
+        };
+        u32::try_from(passed / i64::from(self.interval) - 1).unwrap_or(0)
+    }
+
+    /// The days of the series in order, `COUNT` applied and `UNTIL` not; those well before `near` may
+    /// be missing. Lazy: take only what is needed.
+    pub fn days(&self, first: NaiveDate, near: NaiveDate) -> impl Iterator<Item = NaiveDate> + '_ {
+        (self.skip_to(first, near)..)
             .map_while(move |n| self.period(first, n))
             .flatten()
+            .take_while(|d| d.year() <= 9999)
             .filter(move |d| *d >= first)
             .take(self.count.map_or(usize::MAX, |c| c as usize))
     }

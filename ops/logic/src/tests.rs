@@ -5,7 +5,6 @@
 use super::*;
 use crate::rule::Rule;
 use crate::time::{Times, Window, instant};
-use chrono::NaiveDate;
 use chrono_tz::Europe::Berlin;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -28,6 +27,8 @@ struct World {
     next: usize,
     /// (id, kind, who) since the last check.
     log: Vec<(String, &'static str, String)>,
+    /// Objects deleted since the last check.
+    gone: BTreeMap<String, Obj>,
 }
 
 #[derive(Clone)]
@@ -112,7 +113,8 @@ impl K {
         let parts: Vec<Value> = o.types.iter().map(|(t, a)| json!({ "type": t, "attributes": a })).collect();
         let own: Vec<Value> = o.rooms.iter().take(1).map(|r| json!({ "room": r, "origin": "own" }))
             .chain(o.rooms.iter().skip(1).map(|r| json!({ "room": r, "origin": "rule" }))).collect();
-        Some(json!({ "id": id, "parts": parts, "references": refs, "rooms": o.rooms, "room": o.rooms.first(), "placements": own }))
+        let types: Vec<Value> = o.types.keys().map(|t| json!({ "type": t })).collect();
+        Some(json!({ "id": id, "types": types, "parts": parts, "references": refs, "rooms": o.rooms, "room": o.rooms.first(), "placements": own }))
     }
 
     /// The end of a kernel order: the placement rule, then the transaction hooks as the carrier.
@@ -154,14 +156,17 @@ impl K {
             }
             self.w.borrow_mut().objects.get_mut(id).unwrap().rooms = rooms;
         }
-        let log = self.w.borrow().log.clone();
+        let (log, gone) = {
+            let mut w = self.w.borrow_mut();
+            (w.log.clone(), std::mem::take(&mut w.gone))
+        };
         let sys = self.as_(SYSTEM);
         for (t, op) in [(APPOINTMENT, "checkAppointments"), (ANSWER, "checkAnswers"), (CALENDAR, "checkCalendars")] {
             let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for (id, _, who) in log.iter().filter(|(id, ..)| snapshot.get(id).is_some_and(|o| o.types.contains_key(t))) {
+            for (id, _, who) in log.iter().filter(|(id, ..)| snapshot.get(id).or(gone.get(id)).is_some_and(|o| o.types.contains_key(t))) {
                 by.entry(id.clone()).or_default().push(who.clone());
             }
-            let changed: Vec<Value> = by.into_iter().map(|(id, by)| json!({ "id": id, "by": by })).collect();
+            let changed: Vec<Value> = by.into_iter().map(|(id, by)| json!({ "id": id, "by": by, "deleted": gone.contains_key(&id) })).collect();
             run(&sys, op, &json!({ "changed": changed }))?;
         }
         Ok(())
@@ -198,8 +203,10 @@ impl Host for K {
                 let x = op[k].as_str().unwrap().to_string();
                 names.get(&x).cloned().unwrap_or(x)
             };
-            if op["op"] == "create" || op["op"] == "update" {
-                run(self, "guardFields", &json!({ "op": op }))?;
+            match op["op"].as_str().unwrap() {
+                "create" | "update" => drop(run(self, "guardFields", &json!({ "op": op }))?),
+                "delete" if self.get(op["id"].as_str().unwrap())?["types"][0]["type"] == APPOINTMENT => drop(run(self, "guardDelete", &json!({ "id": op["id"] }))?),
+                _ => {}
             }
             let mut w = self.w.borrow_mut();
             let (id, kind) = match op["op"].as_str().unwrap() {
@@ -209,6 +216,7 @@ impl Host for K {
                     let types = op["types"].as_object().unwrap().iter().map(|(t, a)| (t.clone(), a.as_object().unwrap().clone())).collect();
                     w.objects.insert(id.clone(), Obj { types, rooms: vec![op["room"].as_str().unwrap().into()], links: vec![] });
                     names.insert(op["ref"].as_str().unwrap().into(), id.clone());
+                    updates.push((id.clone(), op.clone()));
                     (id, "create")
                 }
                 "link" => {
@@ -229,8 +237,15 @@ impl Host for K {
                 }
                 "delete" => {
                     let id = real("id");
-                    w.objects.remove(&id);
+                    let o = w.objects.remove(&id).unwrap();
+                    w.gone.insert(id.clone(), o);
                     (id, "delete")
+                }
+                "unlink" => {
+                    let (id, target) = (real("id"), real("target"));
+                    let end = format!(".{}", op["end"].as_str().unwrap());
+                    w.objects.get_mut(&id).unwrap().links.retain(|(r, t)| !(r.ends_with(&end) && *t == target));
+                    (id, "unlink")
                 }
                 x => panic!("operation {x}"),
             };
@@ -306,7 +321,7 @@ const FROM: &str = "2027-01-04T00:00:00Z";
 const TO: &str = "2027-01-11T00:00:00Z";
 
 fn days(rule: &str, first: &str, n: usize) -> Vec<String> {
-    Rule::parse(rule).unwrap().days(first.parse().unwrap()).take(n).map(|d| d.to_string()).collect()
+    Rule::parse(rule).unwrap().days(first.parse().unwrap(), first.parse().unwrap()).take(n).map(|d| d.to_string()).collect()
 }
 
 #[test]
@@ -463,6 +478,8 @@ fn only_attendees_answer_and_only_through_the_module() {
         link("appointments:Answer.calendar", "x", &carla),
     ]);
     assert_eq!(error_of(k.direct(forged)), "appointments.answer_reserved");
+    let answer = k.as_("ben").call("respond", json!({ "id": id, "reply": "declined" })).unwrap()["answer"].clone();
+    assert_eq!(error_of(k.direct(json!([{ "op": "delete", "id": answer }]))), "appointments.answer_reserved");
 }
 
 #[test]
@@ -520,6 +537,7 @@ fn ending_a_series_keeps_what_took_place() {
     assert_eq!(error_of(k.call("endSeries", json!({ "id": id, "from": "2027-01-05T09:00:00Z" }))), "appointments.nothing_left");
     let out = k.call("endSeries", json!({ "id": id, "from": "2027-01-07T09:00:00Z" })).unwrap();
     assert_eq!((out["recurrence"].as_str().unwrap(), out["cancelled"].as_u64()), ("FREQ=DAILY;UNTIL=20270107T085959Z", Some(1)));
+    assert_eq!(attrs(&k.get(&id).unwrap(), APPOINTMENT).unwrap()["seriesEnd"], "2027-01-06T10:00:00Z");
     let status = |x: &str| attrs(&k.get(x).unwrap(), APPOINTMENT).unwrap()["status"].clone();
     assert_eq!((status(&id), status(&early), status(&late)), (json!("confirmed"), json!("confirmed"), json!("cancelled")));
     let items = b.call("agendaData", json!({ "from": FROM, "to": TO })).unwrap()["items"].clone();
@@ -528,11 +546,77 @@ fn ending_a_series_keeps_what_took_place() {
 }
 
 #[test]
+fn whoever_is_uninvited_is_free_again() {
+    let (k, [_, ben, ..]) = office();
+    let id = meet(&k, &[&ben], json!({}));
+    k.as_("ben").call("respond", json!({ "id": id, "reply": "accepted" })).unwrap();
+    k.direct(json!([{ "op": "unlink", "id": id, "end": "attendees", "target": ben }])).unwrap();
+    assert_eq!(busy_of(&k, &ben, FROM, TO), json!([]));
+    assert!(k.as_("ben").get(&id).is_err());
+}
+
+#[test]
+fn nobody_hangs_an_appointment_into_a_series_of_someone_else() {
+    let (k, [anna, ben, ..]) = office();
+    let id = meet(&k, &[&ben], json!({ "recurrence": "FREQ=DAILY" }));
+    k.call("skipOccurrence", json!({ "id": id, "start": "2027-01-06T09:00:00Z" })).unwrap();
+    let room = first(&k.as_(SYSTEM).get(&ben).unwrap(), "ownRoom").unwrap();
+    let forged = |start: &str| json!([
+        { "op": "create", "ref": "x", "room": room, "types": { APPOINTMENT: { "title": "x", "status": "confirmed", "start": "2027-01-06T12:00:00Z", "end": "2027-01-06T13:00:00Z", "originalStart": start } } },
+        link("appointments:Appointment.organizer", "x", &ben),
+        link("appointments:Appointment.attendees", "x", &anna),
+        link("appointments:Appointment.changedFrom", "x", &id),
+    ]);
+    assert_eq!(error_of(k.as_("ben").direct(forged("2027-01-06T09:00:00Z"))), "appointments.bad_original");
+    assert!(k.call("endSeries", json!({ "id": id, "from": "2027-01-08T09:00:00Z" })).is_ok());
+}
+
+#[test]
+fn no_line_slips_into_a_calendar_file() {
+    let (k, _) = office();
+    let id = meet(&k, &[], json!({ "recurrence": "FREQ=WEEKLY;BYDAY=TU,\r\nWE", "title": "a\r\nATTENDEE:x" }));
+    let f = k.call("calendarFileData", json!({ "id": id })).unwrap()["text"].as_str().unwrap().to_string();
+    assert!(f.contains("RRULE:FREQ=WEEKLY;BYDAY=TU,WE\r\n") && f.contains("SUMMARY:a\\nATTENDEE:x\r\n"), "{f}");
+    for s in ["2027-01-12\r\nATTENDEE:mailto:x@example.org", "2027-01-12T10:00:00+01:00", "2027-01-12"] {
+        assert_eq!(error_of(k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "skipped": [s] } } }]))), "appointments.bad_time", "{s}");
+    }
+    let r = k.call("schedule", json!({ "title": "x", "firstDay": "2027-01-05", "lastDay": "2027-01-05", "guests": [{ "name": "y", "email": "y@example.org\r\nORGANIZER:urn:x" }] }));
+    assert_eq!(error_of(r), "appointments.bad_email");
+}
+
+#[test]
+fn a_window_far_from_the_start_shows_the_same_as_walking_there() {
+    for rule in ["FREQ=DAILY;INTERVAL=3", "FREQ=WEEKLY;INTERVAL=3;BYDAY=TU,SU", "FREQ=MONTHLY;INTERVAL=5;BYDAY=1TU", "FREQ=MONTHLY;INTERVAL=2;BYMONTHDAY=5,-1", "FREQ=YEARLY;INTERVAL=2"] {
+        let r = Rule::parse(rule).unwrap();
+        let first: chrono::NaiveDate = "2027-01-05".parse().unwrap();
+        let all: Vec<_> = r.days(first, first).take_while(|d| d.to_string().as_str() < "2060").collect();
+        for near in all.iter().flat_map(|d| [d.pred_opt().unwrap(), *d, d.succ_opt().unwrap()]) {
+            let want = all.iter().find(|d| **d >= near);
+            let got = r.days(first, near).take_while(|d| d.to_string().as_str() < "2060").find(|d| *d >= near);
+            assert_eq!(got.as_ref(), want, "{rule} near {near}");
+        }
+    }
+}
+
+#[test]
+fn a_series_knows_when_it_is_over() {
+    let end = |rule: &str| times(json!({ "start": "2027-01-05T09:00:00Z", "end": "2027-01-05T10:00:00Z", "zone": "Europe/Berlin", "recurrence": rule })).series_end().map(|t| t.to_rfc3339());
+    assert_eq!(end("FREQ=DAILY"), None);
+    assert_eq!(end("FREQ=DAILY;COUNT=3").unwrap(), "2027-01-07T10:00:00+00:00");
+    assert_eq!(end("FREQ=YEARLY;INTERVAL=7;UNTIL=20451231").unwrap(), "2041-01-05T10:00:00+00:00");
+    assert_eq!(end("FREQ=DAILY;UNTIL=99991231").unwrap(), "9999-12-31T10:00:00+00:00");
+    // too long to walk through: counts as one without an end
+    assert_eq!(end("FREQ=DAILY;COUNT=100000"), None);
+    // 10 o'clock in summer
+    assert_eq!(end("FREQ=WEEKLY;UNTIL=20270701T120000").unwrap(), "2027-06-29T09:00:00+00:00");
+}
+
+#[test]
 fn revision_and_the_answer_of_a_guest_are_reserved() {
     let (k, _) = office();
     let id = meet(&k, &[], json!({ "guests": [{ "name": "Mr Yilmaz" }] }));
     let guest = k.ends(&id, "guests", 0, 1).unwrap().remove(0);
-    for (x, t, v) in [(&id, APPOINTMENT, json!({ "revision": 0 })), (&guest, GUEST, json!({ "reply": "accepted" }))] {
+    for (x, t, v) in [(&id, APPOINTMENT, json!({ "revision": 0 })), (&id, APPOINTMENT, json!({ "seriesEnd": null })), (&guest, GUEST, json!({ "reply": "accepted" }))] {
         assert_eq!(error_of(k.direct(json!([{ "op": "update", "id": x, "types": { t: v } }]))), "appointments.field_reserved");
     }
     assert!(k.direct(json!([{ "op": "update", "id": guest, "types": { GUEST: { "name": "Mr E. Yilmaz" } } }])).is_ok());
@@ -542,12 +626,12 @@ fn revision_and_the_answer_of_a_guest_are_reserved() {
 fn an_appointment_with_participants_is_cancelled_before_it_is_deleted() {
     let (k, [_, ben, ..]) = office();
     let id = meet(&k, &[&ben], json!({}));
-    assert_eq!(error_of(run(&k, "guardDelete", &json!({ "id": id }))), "appointments.cancel_first");
+    assert_eq!(error_of(k.direct(json!([{ "op": "delete", "id": id }]))), "appointments.cancel_first");
     let alone = meet(&k, &[], json!({}));
-    assert!(run(&k, "guardDelete", &json!({ "id": alone })).is_ok());
+    assert!(k.direct(json!([{ "op": "delete", "id": alone }])).is_ok());
     k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "status": "cancelled" } } }])).unwrap();
-    assert!(run(&k, "guardDelete", &json!({ "id": id })).is_ok());
     assert_eq!(error_of(k.as_("ben").call("respond", json!({ "id": id, "reply": "accepted" }))), "appointments.cancelled");
+    assert!(k.direct(json!([{ "op": "delete", "id": id }])).is_ok());
 }
 
 #[test]
@@ -593,5 +677,4 @@ fn a_whole_day_file_names_the_day_after() {
     let id = k.call("schedule", json!({ "title": "Fair", "firstDay": "2027-01-05", "lastDay": "2027-01-06" })).unwrap()["id"].clone();
     let f = k.call("calendarFileData", json!({ "id": id })).unwrap()["text"].as_str().unwrap().to_string();
     assert!(f.contains("DTSTART;VALUE=DATE:20270105\r\nDTEND;VALUE=DATE:20270107\r\n"), "{f}");
-    assert_eq!(NaiveDate::from_ymd_opt(2027, 1, 7).unwrap().to_string(), "2027-01-07");
 }

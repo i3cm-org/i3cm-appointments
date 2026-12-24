@@ -54,7 +54,7 @@ pub fn file(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some(t) => at(t),
         None => format!(";VALUE=DATE:{}", k.replace('-', "")),
     };
-    let mut l = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//i3cm//appointments//EN".into(), "METHOD:PUBLISH".into(), "BEGIN:VEVENT".into()];
+    let mut l = vec!["BEGIN:VCALENDAR".to_string(), "VERSION:2.0".into(), "PRODID:-//i3cm//appointments//EN".into(), "BEGIN:VEVENT".into()];
     l.push(format!("UID:{}@i3cm", series.as_deref().unwrap_or(id)));
     l.push(format!("DTSTAMP:{}", utc(host.now())));
     match times.base {
@@ -77,8 +77,8 @@ pub fn file(host: &dyn Host, params: &Value) -> Result<Value, String> {
             _ => format!("RECURRENCE-ID{}", key(k)),
         });
     }
-    if let Some(r) = text(a, "recurrence") {
-        l.push(format!("RRULE:{}", r.trim().trim_start_matches("RRULE:")));
+    if let Some(r) = &times.rule {
+        l.push(format!("RRULE:{}", r.text(times.until_text().as_deref())));
         l.extend(times.skipped.iter().map(|k| format!("EXDATE{}", key(k))));
     }
     l.push(format!("SEQUENCE:{}", revision(a)));
@@ -104,7 +104,7 @@ pub fn file(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let g = host.get(&g)?;
         let Some(g) = attrs(&g, GUEST) else { continue };
         if let Some(mail) = text(g, "email") {
-            l.push(format!("ATTENDEE;CN={}:mailto:{mail}", quoted(text(g, "name").unwrap_or_default())));
+            l.push(format!("ATTENDEE;CN={}:mailto:{mail}", quoted(text(g, "name").unwrap_or_default()), mail = mail.replace(|c: char| c.is_control(), "")));
         }
     }
     l.push("END:VEVENT".into());

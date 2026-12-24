@@ -23,7 +23,7 @@ An organizer has write on the whole appointment, and with it on its parts. Three
 come from the module alone, so hooks compare the writing account with the module's own:
 
 - **answers** (`checkAnswers`): nobody answers for someone else;
-- **`revision` and the answer of a guest** (`guardFields`): nobody makes an old answer valid again;
+- **`revision`, `seriesEnd` and the answer of a guest** (`guardFields`): nobody makes an old answer valid again;
 - **calendars** (`checkCalendars`).
 
 `checkAppointments` checks the end state of every order that touches an appointment: its times, its
@@ -34,7 +34,8 @@ name.
 
 An answer names the `revision` it was given to. The hook `onAppointmentStep` counts `revision` when
 someone writes a time, the zone or the rule. Answers to an earlier revision stay readable and count as
-outstanding. The operation `endSeries` writes the rule as the module's account, so it keeps the
+outstanding. An answer also names the attendee calendar it came through (`via`): it counts only while
+that calendar is still invited. The operation `endSeries` writes the rule as the module's account, so it keeps the
 answers.
 
 ## Series are computed

@@ -129,8 +129,8 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": created(&out, &a)?, "changedFrom": view["id"], "originalStart": span.key() }))
 }
 
-/// Ends a series before `from`: a rule that ends there, and the occurrences moved on their own that
-/// would take place later cancelled. The module's account writes the rule, so the time does not count
+/// Ends a series before `from`: a rule that ends there, and the occurrences from then on that were
+/// moved on their own cancelled. The module's account writes the rule, so the time does not count
 /// as changed and the answers stay valid.
 pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let (view, times, span) = occurrence(host, params, "from")?;
@@ -143,32 +143,39 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Span::Timed { start, .. } => (start - Duration::seconds(1)).format("%Y%m%dT%H%M%SZ").to_string(),
         Span::Days { first, .. } => first.pred_opt().unwrap_or(first).format("%Y%m%d").to_string(),
     };
-    let old = text(a, "recurrence").unwrap_or_default().trim().trim_start_matches("RRULE:");
-    let kept: Vec<&str> = old.split(';').filter(|p| !p.is_empty() && !p.starts_with("COUNT=") && !p.starts_with("UNTIL=")).collect();
-    let rule = format!("{};UNTIL={until}", kept.join(";"));
+    let rule = times.rule.as_ref().ok_or_else(not_an_appointment)?.text(Some(&until));
+    let mut ended = a.clone();
+    ended.insert("recurrence".into(), json!(rule));
+    // occurrences left out after the end have nothing left to leave out, but do no harm
+    let over = Times::read(&ended)?.series_end().map(stamp);
     let mut later = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let v = host.get(&x)?;
         let Some(m) = attrs(&v, APPOINTMENT) else { continue };
-        if text(m, "status") != Some("cancelled") && Times::read(m)?.base >= span {
+        let after = text(m, "originalStart").is_some_and(|k| k >= span.key().as_str());
+        if after && text(m, "status") != Some("cancelled") && first(&v, "organizer") == first(&view, "organizer") {
             later.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "status": "cancelled" } } }));
         }
     }
     if !later.is_empty() {
         host.order(&json!(later))?;
     }
-    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule } } }]))?;
+    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule, "seriesEnd": over } } }]))?;
     Ok(json!({ "id": id, "recurrence": rule, "cancelled": later.len() }))
 }
 
-/// Hook before a create or update: `revision` and the answer of a guest belong to the module's
+/// Hook before a create or update: `revision`, `seriesEnd` and the answer of a guest belong to the module's
 /// account; otherwise an old answer could be made valid again, or one invented.
 pub fn guard_fields(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let types = &params["op"]["types"];
+    // the kernel's form of an address lets line breaks through
+    if types[GUEST]["email"].as_str().is_some_and(|m| m.chars().any(|c| c.is_control() || c.is_whitespace())) {
+        return Err(error("appointments.bad_email", 400, "the address cannot be used", "Pass one plain mail address.", json!({})));
+    }
     let writes = |t: &str, keys: &[&str]| types[t].as_object().is_some_and(|w| keys.iter().any(|k| w.contains_key(*k)));
-    let reserved = writes(APPOINTMENT, &["revision"]) || writes(GUEST, &["reply", "repliedAt", "revision"]);
+    let reserved = writes(APPOINTMENT, &["revision", "seriesEnd"]) || writes(GUEST, &["reply", "repliedAt", "revision"]);
     if reserved && host.as_carrier("system")?.me() != host.me() {
-        return Err(error("appointments.field_reserved", 409, "only the module writes revision and answers", "Leave out revision, reply and repliedAt.", json!({})));
+        return Err(error("appointments.field_reserved", 409, "only the module writes this", "Leave out revision, seriesEnd, reply and repliedAt.", json!({})));
     }
     Ok(json!({ "ok": true }))
 }
@@ -184,12 +191,11 @@ pub fn respond(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if text(a, "status") == Some("cancelled") {
         return Err(error("appointments.cancelled", 409, "the appointment is cancelled", "There is nothing to answer.", json!({})));
     }
-    if !calendar::invited(host, &view)? {
-        return Err(error("appointments.not_invited", 409, "you are not invited", "Only attendees answer.", json!({})));
-    }
     let own = calendar::own(host)?;
     let own_id = own["id"].as_str().unwrap_or_default();
-    let mut v = json!({ "reply": reply, "repliedAt": stamp(host.now()), "revision": revision(a) });
+    let via = calendar::invited(host, &view, own_id)?
+        .ok_or_else(|| error("appointments.not_invited", 409, "you are not invited", "Only attendees answer.", json!({})))?;
+    let mut v = json!({ "reply": reply, "repliedAt": stamp(host.now()), "revision": revision(a), "via": via });
     v["comment"] = params["comment"].as_str().map_or(Value::Null, |c| json!(c));
     let sys = host.as_carrier("system")?;
     let seen = sys.get(id)?;
@@ -213,7 +219,8 @@ pub fn respond(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": id, "answer": created(&out, &n)?, "reply": reply }))
 }
 
-/// Hook after an update: a time someone wrote counts `revision`. What the module's account writes
+/// Hook after a create or update: a time someone wrote counts `revision` (an update) and tells when
+/// a series ends. What the module's account writes
 /// does not, so the hook ends its own chain.
 pub fn on_step(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let written = params["op"]["types"][APPOINTMENT].as_object();
@@ -226,8 +233,15 @@ pub fn on_step(host: &dyn Host, params: &Value) -> Result<Value, String> {
         return Ok(json!({ "id": id, "changed": false }));
     }
     let view = sys.get(id)?;
-    let n = revision(attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?) + 1;
-    sys.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "revision": n } } }]))?;
+    let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+    let new = params["op"]["op"] != "update";
+    let n = if new { 0 } else { revision(a) + 1 };
+    // a time that makes no sense is refused at the end of the order
+    let over = Times::read(a).ok().and_then(|t| t.series_end()).map(stamp);
+    if new && over.is_none() {
+        return Ok(json!({ "id": id, "changed": false }));
+    }
+    sys.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "revision": n, "seriesEnd": over } } }]))?;
     Ok(json!({ "id": id, "changed": true, "revision": n }))
 }
 
@@ -248,6 +262,14 @@ pub fn check(host: &dyn Host, params: &Value) -> Result<Value, String> {
             return Err(error("appointments.bad_original", 409, "a moved occurrence is no series", "Clear recurrence.", json!({})));
         }
         let organizer = first(&view, "organizer").unwrap_or_default();
+        if let Some(s) = first(&view, "changedFrom") {
+            // whoever is invited reads the series and could link to it
+            let series = host.get(&s)?;
+            let left_out = attrs(&series, APPOINTMENT).and_then(|x| x.get("skipped")?.as_array()).is_some_and(|x| x.iter().any(|x| x.as_str() == key));
+            if first(&series, "organizer").as_deref() != Some(&organizer) || !left_out {
+                return Err(error("appointments.bad_original", 409, "the appointment does not belong to this series", "Use appointments:changeOccurrence.", json!({})));
+            }
+        }
         let room = calendar::room(&host.get(&organizer)?, "ownRoom")?;
         let lies = view["placements"].as_array().is_some_and(|p| p.iter().any(|p| p["origin"] == "own" && p["room"] == room.as_str()));
         if !lies {

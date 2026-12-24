@@ -36,11 +36,12 @@ export const profiles: ProfileDef[] = [
     selfService: "module account: makes calendars and writes answers inside operations that check the caller first",
     rights: [
     { sign: "+", art: ["read", "write", "create"], types: ["appointments:Calendar"], room: "appointments/directory" },
-    { sign: "+", art: ["read", "write", "create"], types: ["base:Room"], room: "appointments" },
-    { sign: "+", art: ["grant"], types: ["base:Assignment"], room: "appointments/calendars" },
+    { sign: "+", art: ["read", "create"], types: ["base:Room"], room: "appointments" },
+    // grant does not cover read; without it the module would not find the assignments it made
+    { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "appointments/calendars" },
     // delete: the kernel lets an account assign only rights it holds itself (profile organizer)
     { sign: "+", art: ["read", "write", "create", "delete", "place", "remove"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
-    { sign: "+", art: ["read"], types: ["base:Carrier", "base:Person"], room: "root" } ] },
+    { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
   /** Only for the module's second account: reads to compute busy times, and can grant nothing. */
   { name: "busyReader", rights: [
     { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer"], room: "appointments" } ] },
@@ -71,8 +72,8 @@ export const filters: Record<string, FilterDef> = {
  * - respond checks that the caller is invited and writes the answer as the module's account.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
  *   occurrences in a period; calendarFileData gives an appointment as an iCalendar file.
- * - guardFields keeps `revision` and the answer of a guest for the module's account. onAppointmentStep
- *   counts `revision` when an update writes the time. checkAppointments,
+ * - guardFields keeps `revision`, `seriesEnd` and the answer of a guest for the module's account.
+ *   onAppointmentStep counts `revision` when an update writes the time, and notes when a series ends. checkAppointments,
  *   checkAnswers and checkCalendars check the end state of each order; guardDelete keeps an
  *   appointment with participants from being deleted before it is cancelled.
  */
@@ -101,6 +102,7 @@ export const hooks: HookDef[] = [
   { type: "appointments:Appointment", on: "update", phase: "before", op: "guardFields" },
   { type: "appointments:Guest", on: "create", phase: "before", op: "guardFields" },
   { type: "appointments:Guest", on: "update", phase: "before", op: "guardFields" },
+  { type: "appointments:Appointment", on: "create", phase: "after", op: "onAppointmentStep" },
   { type: "appointments:Appointment", on: "update", phase: "after", op: "onAppointmentStep" },
   { type: "appointments:Appointment", on: "delete", phase: "before", op: "guardDelete" },
   { type: "appointments:Appointment", phase: "transaction", on: ["create", "update", "attach", "link", "unlink"], op: "checkAppointments" },

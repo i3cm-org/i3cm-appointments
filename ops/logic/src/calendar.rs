@@ -84,7 +84,8 @@ fn ensure(sys: &dyn Host, owner: &str, name: Option<&str>) -> Result<Value, Stri
             created(&out, &c)?
         }
     };
-    let group = attrs(&view, "base:Group").is_some();
+    // by the types the object names: its part shows only to whoever may read exactly that type
+    let group = view["types"].as_array().is_some_and(|t| t.iter().any(|t| t["type"] == "base:Group"));
     for (end, profile) in [("ownRoom", ORGANIZER), ("invitedRoom", INVITEE)] {
         // a group is invited; it does not invite
         if group && end == "ownRoom" {
@@ -108,8 +109,9 @@ fn ensure(sys: &dyn Host, owner: &str, name: Option<&str>) -> Result<Value, Stri
     Ok(json!({ "calendar": id, "created": fresh }))
 }
 
-pub fn open(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    ensure(&*host.as_carrier("system")?, &host.me(), params["name"].as_str())
+/// The name comes from the person: a name chosen freely could pass for someone else's calendar.
+pub fn open(host: &dyn Host) -> Result<Value, String> {
+    ensure(&*host.as_carrier("system")?, &host.me(), None)
 }
 
 pub fn open_for(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -158,6 +160,9 @@ pub fn unshare(host: &dyn Host, params: &Value) -> Result<Value, String> {
             ended += 1;
         }
     }
+    if ended == 0 {
+        return Err(error("appointments.not_shared", 409, "the calendar is not shared with this one", "Pass the calendar it was shared with.", json!({ "with": params["with"] })));
+    }
     Ok(json!({ "calendar": calendar["id"], "ended": ended }))
 }
 
@@ -171,8 +176,12 @@ pub fn check(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "ok": true }))
 }
 
-/// The attendee calendars of an appointment the caller answers for: its own and those of its groups.
-pub fn invited(host: &dyn Host, appointment: &Value) -> Result<bool, String> {
+/// The attendee calendar the caller is invited through: its own, else one of its groups.
+pub fn invited(host: &dyn Host, appointment: &Value, own: &str) -> Result<Option<String>, String> {
     let attendees = end(host, appointment, "attendees")?;
-    Ok(mine(host)?.iter().any(|c| c["id"].as_str().is_some_and(|c| attendees.iter().any(|a| a == c))))
+    if attendees.iter().any(|a| a == own) {
+        return Ok(Some(own.to_string()));
+    }
+    let mine = mine(host)?;
+    Ok(attendees.into_iter().find(|a| mine.iter().any(|c| c["id"] == a.as_str())))
 }

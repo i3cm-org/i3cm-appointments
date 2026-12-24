@@ -2,10 +2,10 @@
 
 use crate::invite::revision;
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
-use crate::{ANSWER, APPOINTMENT, Host, all, attrs, calendar, end, error, first, ids, text};
+use crate::{ANSWER, APPOINTMENT, Host, all, all_ends, attrs, calendar, end, error, first, ids, text};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const MAX_DAYS: i64 = 92;
 const MAX_CALENDARS: usize = 50;
@@ -19,20 +19,22 @@ fn window(host: &dyn Host, params: &Value) -> Result<Window, String> {
 /// The appointments that may take place in the window; series are all in and computed later.
 fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
     let when = format!(
-        "(recurrence.exists() or (start < '{}' and end > '{}') or (firstDay <= '{}' and lastDay >= '{}'))",
-        stamp(w.to), stamp(w.from), w.last, w.first
+        "((recurrence.exists() and (seriesEnd.empty() or seriesEnd > '{from}')) or (start < '{}' and end > '{from}') or (firstDay <= '{}' and lastDay >= '{}'))",
+        stamp(w.to), w.last, w.first, from = stamp(w.from)
     );
     let wh = if cancelled { when } else { format!("status != 'cancelled' and {when}") };
     all(host, APPOINTMENT, &wh, MAX_APPOINTMENTS)
 }
 
-/// The valid answers of an appointment, by calendar: those given to its current revision.
-fn answers(host: &dyn Host, view: &Value, a: &Map<String, Value>) -> Result<HashMap<String, String>, String> {
+/// The valid answers of an appointment, by calendar: those given to its current revision, through an
+/// invitation that still stands. Only the answers in `given` are read.
+fn answers(host: &dyn Host, view: &Value, a: &Map<String, Value>, attendees: &[String], given: &HashSet<String>) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
-    for x in end(host, view, "answers")? {
+    for x in end(host, view, "answers")?.into_iter().filter(|x| given.contains(x)) {
         let x = host.get(&x)?;
         if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
             && revision(v) == revision(a)
+            && text(v, "via").is_some_and(|v| attendees.iter().any(|c| c == v))
         {
             out.insert(c, text(v, "reply").unwrap_or_default().to_string());
         }
@@ -52,6 +54,10 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
         host.get(c)?;
     }
     let sys = host.as_carrier("busy")?;
+    let mut given = HashSet::new();
+    for c in &asked {
+        given.extend(all_ends(&*sys, c, "givenAnswers")?);
+    }
     let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
     for view in candidates(&*sys, &w, false)? {
         let Some(a) = attrs(&view, APPOINTMENT) else { continue };
@@ -64,7 +70,7 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
         }
         let organizer = first(&view, "organizer").unwrap_or_default();
         let attendees = end(&*sys, &view, "attendees")?;
-        let replies = answers(&*sys, &view, a)?;
+        let replies = answers(&*sys, &view, a, &attendees, &given)?;
         for c in &asked {
             let reply = replies.get(c).map(String::as_str);
             let taken = if *c == organizer {
@@ -94,13 +100,18 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
 /// the calendars named, with the caller's rights.
 pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let w = window(host, params)?;
-    let mine: Vec<String> = calendar::mine(host)?.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
+    let calendars = calendar::mine(host)?;
+    let mine: Vec<String> = calendars.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
     let me = host.me();
-    let own = calendar::mine(host)?.into_iter().find(|c| first(c, "owner").as_deref() == Some(&me)).and_then(|c| c["id"].as_str().map(String::from));
+    let own = calendars.into_iter().find(|c| first(c, "owner").as_deref() == Some(&me)).and_then(|c| c["id"].as_str().map(String::from));
     let mut of = ids(params, "calendars")?;
     if of.is_empty() {
         of.clone_from(&mine);
     }
+    let given: HashSet<String> = match &own {
+        Some(o) => all_ends(host, o, "givenAnswers")?.into_iter().collect(),
+        None => HashSet::new(),
+    };
     let mut items = vec![];
     for view in candidates(host, &w, params["cancelled"] == json!(true))? {
         let Some(a) = attrs(&view, APPOINTMENT) else { continue };
@@ -117,7 +128,7 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let organizes = Some(&organizer) == own.as_ref();
         let invited = !organizes && attendees.iter().any(|c| mine.contains(c));
         let reply = match &own {
-            Some(o) if invited => answers(host, &view, a)?.remove(o),
+            Some(o) if invited => answers(host, &view, a, &attendees, &given)?.remove(o),
             _ => None,
         };
         for s in at {

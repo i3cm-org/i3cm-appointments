@@ -42,7 +42,7 @@ pub trait Host {
 /// Runs one operation or hook.
 pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
     match op {
-        "openCalendar" => calendar::open(host, params),
+        "openCalendar" => calendar::open(host),
         "openCalendarFor" => calendar::open_for(host, params),
         "shareCalendar" => calendar::share(host, params),
         "unshareCalendar" => calendar::unshare(host, params),
@@ -116,13 +116,15 @@ pub(crate) fn ids(params: &Value, key: &str) -> Result<Vec<String>, String> {
 
 pub(crate) fn all_ends(host: &dyn Host, id: &str, end: &str) -> Result<Vec<String>, String> {
     let mut out = vec![];
+    let mut offset = 0;
+    // the offset counts entries the account may not read as well, so a short page is not the end
     loop {
-        let page = host.ends(id, end, out.len() as u32, 500)?;
-        let n = page.len();
-        out.extend(page);
-        if n < 500 {
+        let page = host.ends(id, end, offset, 500)?;
+        if page.is_empty() {
             return Ok(out);
         }
+        out.extend(page);
+        offset += 500;
     }
 }
 
