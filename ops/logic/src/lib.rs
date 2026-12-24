@@ -76,7 +76,13 @@ pub(crate) fn error(id: &str, status: u16, description: &str, hint: &str, params
 }
 
 pub(crate) fn not_an_appointment() -> String {
-    error("appointments.not_an_appointment", 404, "the object is not an appointment", "Pass the id of an appointment you can read.", json!({}))
+    error(
+        "appointments.not_an_appointment",
+        404,
+        "the object is not an appointment",
+        "Pass the id of an appointment you can read.",
+        json!({}),
+    )
 }
 
 pub(crate) fn attrs<'a>(view: &'a Value, t: &str) -> Option<&'a Map<String, Value>> {
@@ -86,18 +92,37 @@ pub(crate) fn attrs<'a>(view: &'a Value, t: &str) -> Option<&'a Map<String, Valu
 pub(crate) fn text<'a>(a: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
     // a formatted text comes as {"format", "content"}
     let v = a.get(key)?;
-    v.as_str().or_else(|| v["content"].as_str()).filter(|s| !s.trim().is_empty())
+    v.as_str()
+        .or_else(|| v["content"].as_str())
+        .filter(|s| !s.trim().is_empty())
 }
 
 pub(crate) fn param<'a>(params: &'a Value, key: &str) -> Result<&'a str, String> {
-    params[key].as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
-        error("appointments.missing_param", 400, "a parameter is missing", "See docs/developer/operations.md.", json!({ "param": key }))
-    })
+    params[key]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            error(
+                "appointments.missing_param",
+                400,
+                "a parameter is missing",
+                "See docs/developer/operations.md.",
+                json!({ "param": key }),
+            )
+        })
 }
 
 /// The ids at a parameter that is a list of ids, or absent; each once.
 pub(crate) fn ids(params: &Value, key: &str) -> Result<Vec<String>, String> {
-    let bad = || error("appointments.bad_param", 400, "the parameter is not a list of ids", "Pass a JSON array of ids.", json!({ "param": key }));
+    let bad = || {
+        error(
+            "appointments.bad_param",
+            400,
+            "the parameter is not a list of ids",
+            "Pass a JSON array of ids.",
+            json!({ "param": key }),
+        )
+    };
     let mut out: Vec<String> = vec![];
     match &params[key] {
         Value::Null => {}
@@ -130,11 +155,18 @@ pub(crate) fn all_ends(host: &dyn Host, id: &str, end: &str) -> Result<Vec<Strin
 
 /// The ids at one end of a viewed object, complete even when the view cut them off.
 pub(crate) fn end(host: &dyn Host, view: &Value, name: &str) -> Result<Vec<String>, String> {
-    let cut = view["referencesTruncated"].as_array().is_some_and(|a| a.iter().any(|e| e == name));
+    let cut = view["referencesTruncated"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|e| e == name));
     if cut {
         return all_ends(host, view["id"].as_str().unwrap_or_default(), name);
     }
-    Ok(view["references"][name].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect())
+    Ok(view["references"][name]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.as_str().map(String::from))
+        .collect())
 }
 
 pub(crate) fn first(view: &Value, name: &str) -> Option<String> {
@@ -153,7 +185,13 @@ pub(crate) fn all(host: &dyn Host, t: &str, wh: &str, max: usize) -> Result<Vec<
         let page = host.query(t, &f)?;
         out.extend(page["items"].as_array().cloned().unwrap_or_default());
         if out.len() > max {
-            return Err(error("appointments.too_many", 409, "too many appointments to compute", "Ask for a shorter period.", json!({ "max": max })));
+            return Err(error(
+                "appointments.too_many",
+                409,
+                "too many appointments to compute",
+                "Ask for a shorter period.",
+                json!({ "max": max }),
+            ));
         }
         after = page["next"].clone();
         if after.is_null() {
@@ -167,11 +205,17 @@ pub(crate) fn local(kind: &str) -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     use std::hash::BuildHasher;
     let nonce = std::hash::RandomState::new().hash_one(0u8);
-    format!("appointments:{kind}:{nonce:016x}:{}", COUNT.fetch_add(1, Ordering::Relaxed))
+    format!(
+        "appointments:{kind}:{nonce:016x}:{}",
+        COUNT.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 pub(crate) fn created(out: &Value, name: &str) -> Result<String, String> {
-    out[name].as_str().map(String::from).ok_or_else(|| "the order returned no id".to_string())
+    out[name]
+        .as_str()
+        .map(String::from)
+        .ok_or_else(|| "the order returned no id".to_string())
 }
 
 pub(crate) fn link(reference: &str, from: &str, to: &str) -> Value {

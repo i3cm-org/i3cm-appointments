@@ -2,7 +2,9 @@
 
 use crate::rule::{Rule, Until};
 use crate::{APPOINTMENT, attrs, error, text};
-use chrono::{DateTime, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use chrono::{
+    DateTime, Days, Duration, LocalResult, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc,
+};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 
@@ -12,7 +14,10 @@ const MAX_STEPS: usize = 40_000;
 /// One time an appointment takes place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Span {
-    Timed { start: DateTime<Utc>, end: DateTime<Utc> },
+    Timed {
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+    },
     /// Whole days, both inclusive.
     Days { first: NaiveDate, last: NaiveDate },
 }
@@ -29,7 +34,9 @@ impl Span {
     pub fn json(&self) -> Value {
         match self {
             Span::Timed { start, end } => json!({ "start": stamp(*start), "end": stamp(*end) }),
-            Span::Days { first, last } => json!({ "firstDay": first.to_string(), "lastDay": last.to_string() }),
+            Span::Days { first, last } => {
+                json!({ "firstDay": first.to_string(), "lastDay": last.to_string() })
+            }
         }
     }
 }
@@ -62,7 +69,9 @@ impl Window {
             from,
             to,
             first: from.with_timezone(&zone).date_naive(),
-            last: (to - Duration::seconds(1)).with_timezone(&zone).date_naive(),
+            last: (to - Duration::seconds(1))
+                .with_timezone(&zone)
+                .date_naive(),
         })
     }
 
@@ -79,7 +88,9 @@ pub fn stamp(t: DateTime<Utc>) -> String {
 }
 
 pub fn time(v: Option<&Value>) -> Option<DateTime<Utc>> {
-    DateTime::parse_from_rfc3339(v?.as_str()?).ok().map(|t| t.with_timezone(&Utc))
+    DateTime::parse_from_rfc3339(v?.as_str()?)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
 }
 
 fn day(v: Option<&Value>) -> Option<NaiveDate> {
@@ -98,7 +109,14 @@ pub fn instant(zone: Tz, local: NaiveDateTime) -> DateTime<Utc> {
             [3, 30]
                 .into_iter()
                 .map(Duration::hours)
-                .find_map(|d| Some(zone.from_local_datetime(&(local - d)).earliest()?.with_timezone(&Utc) + d))
+                .find_map(|d| {
+                    Some(
+                        zone.from_local_datetime(&(local - d))
+                            .earliest()?
+                            .with_timezone(&Utc)
+                            + d,
+                    )
+                })
                 .unwrap_or_else(|| local.and_utc())
         }
     }
@@ -141,13 +159,28 @@ impl Times {
         let base = match (timed, days) {
             (true, false) => match (time(a.get("start")), time(a.get("end"))) {
                 (Some(start), Some(end)) if start < end => Span::Timed { start, end },
-                _ => return Err(bad_time("the appointment does not end after it starts", "Set start and end, end after start.")),
+                _ => {
+                    return Err(bad_time(
+                        "the appointment does not end after it starts",
+                        "Set start and end, end after start.",
+                    ));
+                }
             },
             (false, true) => match (day(a.get("firstDay")), day(a.get("lastDay"))) {
                 (Some(first), Some(last)) if first <= last => Span::Days { first, last },
-                _ => return Err(bad_time("the last day lies before the first", "Set firstDay and lastDay, both inclusive.")),
+                _ => {
+                    return Err(bad_time(
+                        "the last day lies before the first",
+                        "Set firstDay and lastDay, both inclusive.",
+                    ));
+                }
             },
-            _ => return Err(bad_time("the appointment needs one kind of time", "Set either start and end, or firstDay and lastDay.")),
+            _ => {
+                return Err(bad_time(
+                    "the appointment needs one kind of time",
+                    "Set either start and end, or firstDay and lastDay.",
+                ));
+            }
         };
         let zone = text(a, "zone").map(zone_named).transpose()?;
         let skipped: Vec<String> = a
@@ -169,7 +202,12 @@ impl Times {
                 )
             })?),
         };
-        let t = Times { base, rule, zone, skipped };
+        let t = Times {
+            base,
+            rule,
+            zone,
+            skipped,
+        };
         t.check_series()?;
         Ok(t)
     }
@@ -177,17 +215,30 @@ impl Times {
     fn check_series(&self) -> Result<(), String> {
         let timed = matches!(self.base, Span::Timed { .. });
         // the exact form only: another spelling would leave out nothing, and any text could follow
-        if self.skipped.iter().any(|k| normal_key(k).as_ref() != Some(k) || k.contains('T') != timed) {
-            return Err(bad_time("skipped names something that is no start", "Write UTC times without fractions, or days in an all-day series."));
+        if self
+            .skipped
+            .iter()
+            .any(|k| normal_key(k).as_ref() != Some(k) || k.contains('T') != timed)
+        {
+            return Err(bad_time(
+                "skipped names something that is no start",
+                "Write UTC times without fractions, or days in an all-day series.",
+            ));
         }
         if self.rule.is_none() {
             if !self.skipped.is_empty() {
-                return Err(bad_time("only a series leaves out occurrences", "Clear skipped, or set a recurrence."));
+                return Err(bad_time(
+                    "only a series leaves out occurrences",
+                    "Clear skipped, or set a recurrence.",
+                ));
             }
             return Ok(());
         }
         if timed && self.zone.is_none() {
-            return Err(bad_time("a series with times needs a time zone", "Set zone, e.g. Europe/Berlin."));
+            return Err(bad_time(
+                "a series with times needs a time zone",
+                "Set zone, e.g. Europe/Berlin.",
+            ));
         }
         if self.all(self.first_day()).next().map(|s| s.key()) != Some(self.base.key()) {
             return Err(bad_time(
@@ -201,7 +252,9 @@ impl Times {
     /// The day the first occurrence begins, in the zone of the series.
     fn first_day(&self) -> NaiveDate {
         match self.base {
-            Span::Timed { start, .. } => start.with_timezone(&self.zone.unwrap_or(Tz::UTC)).date_naive(),
+            Span::Timed { start, .. } => start
+                .with_timezone(&self.zone.unwrap_or(Tz::UTC))
+                .date_naive(),
             Span::Days { first, .. } => first,
         }
     }
@@ -212,7 +265,8 @@ impl Times {
             Span::Timed { start, end } => (end - start).num_days() + 2,
             Span::Days { first, last } => (last - first).num_days() + 1,
         };
-        day.checked_sub_signed(Duration::days(long)).unwrap_or(NaiveDate::MIN)
+        day.checked_sub_signed(Duration::days(long))
+            .unwrap_or(NaiveDate::MIN)
     }
 
     /// The end of the rule in the form of a calendar file: UTC for times, a day for whole days.
@@ -250,7 +304,10 @@ impl Times {
             Some(Until::Instant(t)) => t.date_naive(),
             None => self.first_day(),
         };
-        let back = near.checked_sub_days(Days::new(1500)).unwrap_or(near).max(self.first_day());
+        let back = near
+            .checked_sub_days(Days::new(1500))
+            .unwrap_or(near)
+            .max(self.first_day());
         let walk = |from: NaiveDate| {
             let mut n = 0;
             let last = self.all(from).take(MAX_STEPS).inspect(|_| n += 1).last();
@@ -267,7 +324,10 @@ impl Times {
         Some(match last? {
             Span::Timed { end, .. } => end,
             // days end somewhere on earth half a day later than in UTC
-            Span::Days { last, .. } => last.checked_add_days(Days::new(2))?.and_time(chrono::NaiveTime::MIN).and_utc(),
+            Span::Days { last, .. } => last
+                .checked_add_days(Days::new(2))?
+                .and_time(chrono::NaiveTime::MIN)
+                .and_utc(),
         })
     }
 
@@ -289,7 +349,10 @@ impl Times {
                             None => true,
                         })
                         .map_while(move |d| {
-                            Some(Span::Days { first: d, last: d.checked_add_days(Days::new(more))? })
+                            Some(Span::Days {
+                                first: d,
+                                last: d.checked_add_days(Days::new(more))?,
+                            })
                         }),
                 )
             }
@@ -306,7 +369,10 @@ impl Times {
                             Some(Until::Local(u)) => d.and_time(local.time()) <= u,
                             None => true,
                         })
-                        .map(move |(_, t)| Span::Timed { start: t, end: t + long }),
+                        .map(move |(_, t)| Span::Timed {
+                            start: t,
+                            end: t + long,
+                        }),
                 )
             }
         }
@@ -332,16 +398,23 @@ impl Times {
             return None;
         }
         let v = Value::String(key.clone());
-        let near = time(Some(&v)).map(|t| t.date_naive()).or_else(|| day(Some(&v)))?;
+        let near = time(Some(&v))
+            .map(|t| t.date_naive())
+            .or_else(|| day(Some(&v)))?;
         // keys of one form sort by time
-        self.all(self.reach(near)).take(MAX_STEPS).take_while(|s| s.key() <= key).find(|s| s.key() == key)
+        self.all(self.reach(near))
+            .take(MAX_STEPS)
+            .take_while(|s| s.key() <= key)
+            .find(|s| s.key() == key)
     }
 }
 
 /// A start in the form of `skipped`: UTC without fractions, or a day.
 pub fn normal_key(key: &str) -> Option<String> {
     let v = Value::String(key.to_string());
-    time(Some(&v)).map(stamp).or_else(|| day(Some(&v)).map(|d| d.to_string()))
+    time(Some(&v))
+        .map(stamp)
+        .or_else(|| day(Some(&v)).map(|d| d.to_string()))
 }
 
 /// Overlapping and adjoining spans joined, so that the result does not tell how many there are.
@@ -350,9 +423,14 @@ pub fn joined(mut spans: Vec<Span>) -> Vec<Span> {
     let mut out: Vec<Span> = vec![];
     for s in spans {
         match (out.last_mut(), s) {
-            (Some(Span::Timed { end, .. }), Span::Timed { start, end: e }) if start <= *end => *end = e.max(*end),
+            (Some(Span::Timed { end, .. }), Span::Timed { start, end: e }) if start <= *end => {
+                *end = e.max(*end)
+            }
             (Some(Span::Days { last, .. }), Span::Days { first, last: l })
-                if last.succ_opt().is_none_or(|n| first <= n) => *last = l.max(*last),
+                if last.succ_opt().is_none_or(|n| first <= n) =>
+            {
+                *last = l.max(*last)
+            }
             _ => out.push(s),
         }
     }

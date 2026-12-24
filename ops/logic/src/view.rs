@@ -2,7 +2,9 @@
 
 use crate::invite::revision;
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
-use crate::{ANSWER, APPOINTMENT, Host, all, all_ends, attrs, calendar, end, error, first, ids, text};
+use crate::{
+    ANSWER, APPOINTMENT, Host, all, all_ends, attrs, calendar, end, error, first, ids, text,
+};
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
@@ -20,17 +22,33 @@ fn window(host: &dyn Host, params: &Value) -> Result<Window, String> {
 fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
     let when = format!(
         "((recurrence.exists() and (seriesEnd.empty() or seriesEnd > '{from}')) or (start < '{}' and end > '{from}') or (firstDay <= '{}' and lastDay >= '{}'))",
-        stamp(w.to), w.last, w.first, from = stamp(w.from)
+        stamp(w.to),
+        w.last,
+        w.first,
+        from = stamp(w.from)
     );
-    let wh = if cancelled { when } else { format!("status != 'cancelled' and {when}") };
+    let wh = if cancelled {
+        when
+    } else {
+        format!("status != 'cancelled' and {when}")
+    };
     all(host, APPOINTMENT, &wh, MAX_APPOINTMENTS)
 }
 
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
 /// invitation that still stands. Only the answers in `given` are read.
-fn answers(host: &dyn Host, view: &Value, a: &Map<String, Value>, attendees: &[String], given: &HashSet<String>) -> Result<HashMap<String, String>, String> {
+fn answers(
+    host: &dyn Host,
+    view: &Value,
+    a: &Map<String, Value>,
+    attendees: &[String],
+    given: &HashSet<String>,
+) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
-    for x in end(host, view, "answers")?.into_iter().filter(|x| given.contains(x)) {
+    for x in end(host, view, "answers")?
+        .into_iter()
+        .filter(|x| given.contains(x))
+    {
         let x = host.get(&x)?;
         if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
             && revision(v) == revision(a)
@@ -47,7 +65,13 @@ fn answers(host: &dyn Host, view: &Value, a: &Map<String, Value>, attendees: &[S
 pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let asked = ids(params, "calendars")?;
     if asked.is_empty() || asked.len() > MAX_CALENDARS {
-        return Err(error("appointments.bad_param", 400, "pass 1 to 50 calendars", "Pass calendars as a list of ids.", json!({ "max": MAX_CALENDARS })));
+        return Err(error(
+            "appointments.bad_param",
+            400,
+            "pass 1 to 50 calendars",
+            "Pass calendars as a list of ids.",
+            json!({ "max": MAX_CALENDARS }),
+        ));
     }
     let w = window(host, params)?;
     for c in &asked {
@@ -60,7 +84,9 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
     for view in candidates(&*sys, &w, false)? {
-        let Some(a) = attrs(&view, APPOINTMENT) else { continue };
+        let Some(a) = attrs(&view, APPOINTMENT) else {
+            continue;
+        };
         if a.get("free") == Some(&json!(true)) {
             continue;
         }
@@ -89,7 +115,10 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let out: Vec<Value> = asked
         .iter()
         .map(|c| {
-            let busy: Vec<Value> = joined(spans.remove(c.as_str()).unwrap_or_default()).iter().map(Span::json).collect();
+            let busy: Vec<Value> = joined(spans.remove(c.as_str()).unwrap_or_default())
+                .iter()
+                .map(Span::json)
+                .collect();
             json!({ "calendar": c, "busy": busy })
         })
         .collect();
@@ -101,9 +130,15 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
 pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let w = window(host, params)?;
     let calendars = calendar::mine(host)?;
-    let mine: Vec<String> = calendars.iter().filter_map(|c| c["id"].as_str().map(String::from)).collect();
+    let mine: Vec<String> = calendars
+        .iter()
+        .filter_map(|c| c["id"].as_str().map(String::from))
+        .collect();
     let me = host.me();
-    let own = calendars.into_iter().find(|c| first(c, "owner").as_deref() == Some(&me)).and_then(|c| c["id"].as_str().map(String::from));
+    let own = calendars
+        .into_iter()
+        .find(|c| first(c, "owner").as_deref() == Some(&me))
+        .and_then(|c| c["id"].as_str().map(String::from));
     let mut of = ids(params, "calendars")?;
     if of.is_empty() {
         of.clone_from(&mine);
@@ -114,7 +149,9 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
     };
     let mut items = vec![];
     for view in candidates(host, &w, params["cancelled"] == json!(true))? {
-        let Some(a) = attrs(&view, APPOINTMENT) else { continue };
+        let Some(a) = attrs(&view, APPOINTMENT) else {
+            continue;
+        };
         let organizer = first(&view, "organizer").unwrap_or_default();
         let attendees = end(host, &view, "attendees")?;
         if !of.iter().any(|c| *c == organizer || attendees.contains(c)) {

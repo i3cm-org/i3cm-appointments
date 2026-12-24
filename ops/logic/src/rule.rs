@@ -53,7 +53,11 @@ fn weekday(s: &str) -> Option<Weekday> {
 fn by_day(v: &str) -> Option<(i32, Weekday)> {
     let cut = v.len().checked_sub(2)?;
     let (n, d) = (v.get(..cut)?, v.get(cut..)?);
-    let nth = if n.is_empty() { 0 } else { n.parse().ok().filter(|n: &i32| *n != 0 && n.abs() <= 5)? };
+    let nth = if n.is_empty() {
+        0
+    } else {
+        n.parse().ok().filter(|n: &i32| *n != 0 && n.abs() <= 5)?
+    };
     Some((nth, weekday(d)?))
 }
 
@@ -111,11 +115,13 @@ impl Rule {
                     })
                 }
                 "INTERVAL" => {
-                    rule.interval = v.parse().ok().filter(|n| (1..=1000).contains(n)).ok_or_else(bad)?
+                    rule.interval = v
+                        .parse()
+                        .ok()
+                        .filter(|n| (1..=1000).contains(n))
+                        .ok_or_else(bad)?
                 }
-                "COUNT" => {
-                    rule.count = Some(v.parse().ok().filter(|n| *n >= 1).ok_or_else(bad)?)
-                }
+                "COUNT" => rule.count = Some(v.parse().ok().filter(|n| *n >= 1).ok_or_else(bad)?),
                 "UNTIL" => rule.until = Some(until(v).ok_or_else(bad)?),
                 "BYDAY" => rule.by_day = list(v, by_day).ok_or_else(bad)?,
                 "BYMONTHDAY" => {
@@ -176,7 +182,11 @@ impl Rule {
                     match nth {
                         0 => out.extend(on),
                         n if *n > 0 => out.extend(on.get(*n as usize - 1)),
-                        n => out.extend(on.len().checked_sub(n.unsigned_abs() as usize).map(|i| on[i])),
+                        n => out.extend(
+                            on.len()
+                                .checked_sub(n.unsigned_abs() as usize)
+                                .map(|i| on[i]),
+                        ),
                     }
                 }
                 for d in &self.by_month_day {
@@ -193,7 +203,9 @@ impl Rule {
                 if year > 9999 {
                     return None;
                 }
-                NaiveDate::from_ymd_opt(year, first.month(), first.day()).into_iter().collect()
+                NaiveDate::from_ymd_opt(year, first.month(), first.day())
+                    .into_iter()
+                    .collect()
             }
         };
         days.sort_unstable();
@@ -217,11 +229,18 @@ impl Rule {
         }
         let day = |(n, d): &(i32, Weekday)| {
             let d = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"][d.num_days_from_monday() as usize];
-            if *n == 0 { d.to_string() } else { format!("{n}{d}") }
+            if *n == 0 {
+                d.to_string()
+            } else {
+                format!("{n}{d}")
+            }
         };
         for (name, list) in [
             ("BYDAY", self.by_day.iter().map(day).collect::<Vec<_>>()),
-            ("BYMONTHDAY", self.by_month_day.iter().map(i32::to_string).collect()),
+            (
+                "BYMONTHDAY",
+                self.by_month_day.iter().map(i32::to_string).collect(),
+            ),
         ] {
             if !list.is_empty() {
                 out += &format!(";{name}={}", list.join(","));
@@ -241,7 +260,8 @@ impl Rule {
             return 0;
         }
         let days = (near - first).num_days();
-        let months = i64::from(near.year() - first.year()) * 12 + i64::from(near.month()) - i64::from(first.month());
+        let months = i64::from(near.year() - first.year()) * 12 + i64::from(near.month())
+            - i64::from(first.month());
         let passed = match self.freq {
             Freq::Daily => days,
             Freq::Weekly => days / 7,

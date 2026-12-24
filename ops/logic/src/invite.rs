@@ -1,7 +1,10 @@
 //! Appointments: inviting, changing single occurrences, answering, and the rules on the end state.
 
 use crate::time::{Span, Times, normal_key, stamp, zone_named};
-use crate::{ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids, link, local, not_an_appointment, param, text, written_by_module};
+use crate::{
+    ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids,
+    link, local, not_an_appointment, param, text, written_by_module,
+};
 use chrono::Duration;
 use serde_json::{Map, Value, json};
 
@@ -15,9 +18,20 @@ pub fn revision(a: &Map<String, Value>) -> i64 {
 }
 
 /// Operations for a new appointment in the caller's own calendar.
-fn new_appointment(host: &dyn Host, values: Map<String, Value>, attendees: &[String], guests: &[(String, Option<String>)]) -> Result<(String, Vec<Value>), String> {
+fn new_appointment(
+    host: &dyn Host,
+    values: Map<String, Value>,
+    attendees: &[String],
+    guests: &[(String, Option<String>)],
+) -> Result<(String, Vec<Value>), String> {
     if attendees.len() + guests.len() > MAX_ATTENDEES {
-        return Err(error("appointments.too_many_attendees", 400, "too many attendees", "Invite a group: open a calendar for it.", json!({ "max": MAX_ATTENDEES })));
+        return Err(error(
+            "appointments.too_many_attendees",
+            400,
+            "too many attendees",
+            "Invite a group: open a calendar for it.",
+            json!({ "max": MAX_ATTENDEES }),
+        ));
     }
     let own = calendar::own(host)?;
     let own_id = own["id"].as_str().unwrap_or_default();
@@ -27,7 +41,12 @@ fn new_appointment(host: &dyn Host, values: Map<String, Value>, attendees: &[Str
         json!({ "op": "create", "ref": a, "room": room, "types": { APPOINTMENT: values } }),
         link("appointments:Appointment.organizer", &a, own_id),
     ];
-    ops.extend(attendees.iter().filter(|c| *c != own_id).map(|c| link("appointments:Appointment.attendees", &a, c)));
+    ops.extend(
+        attendees
+            .iter()
+            .filter(|c| *c != own_id)
+            .map(|c| link("appointments:Appointment.attendees", &a, c)),
+    );
     for (name, email) in guests {
         let g = local("guest");
         let mut v = json!({ "name": name });
@@ -43,7 +62,17 @@ fn new_appointment(host: &dyn Host, values: Map<String, Value>, attendees: &[Str
 pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let mut v = Map::new();
     v.insert("title".into(), json!(param(params, "title")?));
-    for k in ["description", "location", "start", "end", "firstDay", "lastDay", "zone", "recurrence", "free"] {
+    for k in [
+        "description",
+        "location",
+        "start",
+        "end",
+        "firstDay",
+        "lastDay",
+        "zone",
+        "recurrence",
+        "free",
+    ] {
         if !params[k].is_null() {
             v.insert(k.into(), params[k].clone());
         }
@@ -56,7 +85,10 @@ pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
         }
     }
     let tentative = params["tentative"] == json!(true);
-    v.insert("status".into(), json!(if tentative { "tentative" } else { "confirmed" }));
+    v.insert(
+        "status".into(),
+        json!(if tentative { "tentative" } else { "confirmed" }),
+    );
     let concerns = ids(params, "concerns")?;
     if !concerns.is_empty() {
         v.insert("concerns".into(), json!(concerns));
@@ -64,7 +96,10 @@ pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Times::read(&v)?;
     let mut guests = vec![];
     for g in params["guests"].as_array().into_iter().flatten() {
-        guests.push((param(g, "name")?.to_string(), g["email"].as_str().map(String::from)));
+        guests.push((
+            param(g, "name")?.to_string(),
+            g["email"].as_str().map(String::from),
+        ));
     }
     let (a, ops) = new_appointment(host, v, &ids(params, "attendees")?, &guests)?;
     let out = host.order(&Value::Array(ops))?;
@@ -78,10 +113,22 @@ fn occurrence(host: &dyn Host, params: &Value, key: &str) -> Result<(Value, Time
     let times = Times::of(&view)?;
     let key = param(params, key)?;
     let span = times.occurrence(key).ok_or_else(|| {
-        error("appointments.no_occurrence", 409, "the series has no occurrence at this start", "Pass a start as agendaData lists it.", json!({ "start": key }))
+        error(
+            "appointments.no_occurrence",
+            409,
+            "the series has no occurrence at this start",
+            "Pass a start as agendaData lists it.",
+            json!({ "start": key }),
+        )
     })?;
     if !host.may(id, "write")? {
-        return Err(error("appointments.not_organizer", 409, "only whoever invites changes the appointment", "Answer the invitation instead.", json!({})));
+        return Err(error(
+            "appointments.not_organizer",
+            409,
+            "only whoever invites changes the appointment",
+            "Answer the invitation instead.",
+            json!({}),
+        ));
     }
     Ok((view, times, span))
 }
@@ -103,12 +150,28 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let (view, times, span) = occurrence(host, params, "originalStart")?;
     let old = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     let mut v = Map::new();
-    for k in ["title", "description", "location", "zone", "free", "status", "concerns"] {
+    for k in [
+        "title",
+        "description",
+        "location",
+        "zone",
+        "free",
+        "status",
+        "concerns",
+    ] {
         if let Some(x) = old.get(k).filter(|x| !x.is_null()) {
             v.insert(k.into(), x.clone());
         }
     }
-    for k in ["title", "description", "location", "start", "end", "firstDay", "lastDay"] {
+    for k in [
+        "title",
+        "description",
+        "location",
+        "start",
+        "end",
+        "firstDay",
+        "lastDay",
+    ] {
         if !params[k].is_null() {
             v.insert(k.into(), params[k].clone());
         }
@@ -119,11 +182,18 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
     for g in end(host, &view, "guests")? {
         let g = host.get(&g)?;
         if let Some(a) = attrs(&g, GUEST) {
-            guests.push((text(a, "name").unwrap_or_default().to_string(), text(a, "email").map(String::from)));
+            guests.push((
+                text(a, "name").unwrap_or_default().to_string(),
+                text(a, "email").map(String::from),
+            ));
         }
     }
     let (a, mut ops) = new_appointment(host, v, &end(host, &view, "attendees")?, &guests)?;
-    ops.push(link("appointments:Appointment.changedFrom", &a, view["id"].as_str().unwrap_or_default()));
+    ops.push(link(
+        "appointments:Appointment.changedFrom",
+        &a,
+        view["id"].as_str().unwrap_or_default(),
+    ));
     ops.push(skip_op(&view, &times, &span));
     let out = host.order(&Value::Array(ops))?;
     Ok(json!({ "id": created(&out, &a)?, "changedFrom": view["id"], "originalStart": span.key() }))
@@ -137,13 +207,29 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = view["id"].as_str().unwrap_or_default();
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     if span.key() == times.base.key() {
-        return Err(error("appointments.nothing_left", 409, "the series would have no occurrence", "Cancel it: set status to cancelled.", json!({})));
+        return Err(error(
+            "appointments.nothing_left",
+            409,
+            "the series would have no occurrence",
+            "Cancel it: set status to cancelled.",
+            json!({}),
+        ));
     }
     let until = match span {
-        Span::Timed { start, .. } => (start - Duration::seconds(1)).format("%Y%m%dT%H%M%SZ").to_string(),
-        Span::Days { first, .. } => first.pred_opt().unwrap_or(first).format("%Y%m%d").to_string(),
+        Span::Timed { start, .. } => (start - Duration::seconds(1))
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string(),
+        Span::Days { first, .. } => first
+            .pred_opt()
+            .unwrap_or(first)
+            .format("%Y%m%d")
+            .to_string(),
     };
-    let rule = times.rule.as_ref().ok_or_else(not_an_appointment)?.text(Some(&until));
+    let rule = times
+        .rule
+        .as_ref()
+        .ok_or_else(not_an_appointment)?
+        .text(Some(&until));
     let mut ended = a.clone();
     ended.insert("recurrence".into(), json!(rule));
     // occurrences left out after the end have nothing left to leave out, but do no harm
@@ -151,9 +237,14 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let mut later = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let v = host.get(&x)?;
-        let Some(m) = attrs(&v, APPOINTMENT) else { continue };
+        let Some(m) = attrs(&v, APPOINTMENT) else {
+            continue;
+        };
         let after = text(m, "originalStart").is_some_and(|k| k >= span.key().as_str());
-        if after && text(m, "status") != Some("cancelled") && first(&v, "organizer") == first(&view, "organizer") {
+        if after
+            && text(m, "status") != Some("cancelled")
+            && first(&v, "organizer") == first(&view, "organizer")
+        {
             later.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "status": "cancelled" } } }));
         }
     }
@@ -169,13 +260,33 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
 pub fn guard_fields(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let types = &params["op"]["types"];
     // the kernel's form of an address lets line breaks through
-    if types[GUEST]["email"].as_str().is_some_and(|m| m.chars().any(|c| c.is_control() || c.is_whitespace())) {
-        return Err(error("appointments.bad_email", 400, "the address cannot be used", "Pass one plain mail address.", json!({})));
+    if types[GUEST]["email"]
+        .as_str()
+        .is_some_and(|m| m.chars().any(|c| c.is_control() || c.is_whitespace()))
+    {
+        return Err(error(
+            "appointments.bad_email",
+            400,
+            "the address cannot be used",
+            "Pass one plain mail address.",
+            json!({}),
+        ));
     }
-    let writes = |t: &str, keys: &[&str]| types[t].as_object().is_some_and(|w| keys.iter().any(|k| w.contains_key(*k)));
-    let reserved = writes(APPOINTMENT, &["revision", "seriesEnd"]) || writes(GUEST, &["reply", "repliedAt", "revision"]);
+    let writes = |t: &str, keys: &[&str]| {
+        types[t]
+            .as_object()
+            .is_some_and(|w| keys.iter().any(|k| w.contains_key(*k)))
+    };
+    let reserved = writes(APPOINTMENT, &["revision", "seriesEnd"])
+        || writes(GUEST, &["reply", "repliedAt", "revision"]);
     if reserved && host.as_carrier("system")?.me() != host.me() {
-        return Err(error("appointments.field_reserved", 409, "only the module writes this", "Leave out revision, seriesEnd, reply and repliedAt.", json!({})));
+        return Err(error(
+            "appointments.field_reserved",
+            409,
+            "only the module writes this",
+            "Leave out revision, seriesEnd, reply and repliedAt.",
+            json!({}),
+        ));
     }
     Ok(json!({ "ok": true }))
 }
@@ -184,17 +295,36 @@ pub fn respond(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = param(params, "id")?;
     let reply = param(params, "reply")?;
     if !["accepted", "tentative", "declined"].contains(&reply) {
-        return Err(error("appointments.bad_reply", 400, "unknown answer", "Answer accepted, tentative or declined.", json!({ "reply": reply })));
+        return Err(error(
+            "appointments.bad_reply",
+            400,
+            "unknown answer",
+            "Answer accepted, tentative or declined.",
+            json!({ "reply": reply }),
+        ));
     }
     let view = host.get(id)?;
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     if text(a, "status") == Some("cancelled") {
-        return Err(error("appointments.cancelled", 409, "the appointment is cancelled", "There is nothing to answer.", json!({})));
+        return Err(error(
+            "appointments.cancelled",
+            409,
+            "the appointment is cancelled",
+            "There is nothing to answer.",
+            json!({}),
+        ));
     }
     let own = calendar::own(host)?;
     let own_id = own["id"].as_str().unwrap_or_default();
-    let via = calendar::invited(host, &view, own_id)?
-        .ok_or_else(|| error("appointments.not_invited", 409, "you are not invited", "Only attendees answer.", json!({})))?;
+    let via = calendar::invited(host, &view, own_id)?.ok_or_else(|| {
+        error(
+            "appointments.not_invited",
+            409,
+            "you are not invited",
+            "Only attendees answer.",
+            json!({}),
+        )
+    })?;
     let mut v = json!({ "reply": reply, "repliedAt": stamp(host.now()), "revision": revision(a), "via": via });
     v["comment"] = params["comment"].as_str().map_or(Value::Null, |c| json!(c));
     let sys = host.as_carrier("system")?;
@@ -255,28 +385,65 @@ pub fn check(host: &dyn Host, params: &Value) -> Result<Value, String> {
         };
         Times::read(a)?;
         let key = text(a, "originalStart");
-        if key.is_some() != first(&view, "changedFrom").is_some() || key.is_some_and(|k| normal_key(k).as_deref() != Some(k)) {
-            return Err(error("appointments.bad_original", 409, "originalStart and changedFrom belong together", "Use appointments:changeOccurrence.", json!({})));
+        if key.is_some() != first(&view, "changedFrom").is_some()
+            || key.is_some_and(|k| normal_key(k).as_deref() != Some(k))
+        {
+            return Err(error(
+                "appointments.bad_original",
+                409,
+                "originalStart and changedFrom belong together",
+                "Use appointments:changeOccurrence.",
+                json!({}),
+            ));
         }
         if key.is_some() && text(a, "recurrence").is_some() {
-            return Err(error("appointments.bad_original", 409, "a moved occurrence is no series", "Clear recurrence.", json!({})));
+            return Err(error(
+                "appointments.bad_original",
+                409,
+                "a moved occurrence is no series",
+                "Clear recurrence.",
+                json!({}),
+            ));
         }
         let organizer = first(&view, "organizer").unwrap_or_default();
         if let Some(s) = first(&view, "changedFrom") {
             // whoever is invited reads the series and could link to it
             let series = host.get(&s)?;
-            let left_out = attrs(&series, APPOINTMENT).and_then(|x| x.get("skipped")?.as_array()).is_some_and(|x| x.iter().any(|x| x.as_str() == key));
+            let left_out = attrs(&series, APPOINTMENT)
+                .and_then(|x| x.get("skipped")?.as_array())
+                .is_some_and(|x| x.iter().any(|x| x.as_str() == key));
             if first(&series, "organizer").as_deref() != Some(&organizer) || !left_out {
-                return Err(error("appointments.bad_original", 409, "the appointment does not belong to this series", "Use appointments:changeOccurrence.", json!({})));
+                return Err(error(
+                    "appointments.bad_original",
+                    409,
+                    "the appointment does not belong to this series",
+                    "Use appointments:changeOccurrence.",
+                    json!({}),
+                ));
             }
         }
         let room = calendar::room(&host.get(&organizer)?, "ownRoom")?;
-        let lies = view["placements"].as_array().is_some_and(|p| p.iter().any(|p| p["origin"] == "own" && p["room"] == room.as_str()));
+        let lies = view["placements"].as_array().is_some_and(|p| {
+            p.iter()
+                .any(|p| p["origin"] == "own" && p["room"] == room.as_str())
+        });
         if !lies {
-            return Err(error("appointments.not_organizer", 409, "the appointment does not lie in the calendar of its organizer", "Invite from your own calendar, e.g. with appointments:schedule.", json!({})));
+            return Err(error(
+                "appointments.not_organizer",
+                409,
+                "the appointment does not lie in the calendar of its organizer",
+                "Invite from your own calendar, e.g. with appointments:schedule.",
+                json!({}),
+            ));
         }
         if end(host, &view, "attendees")?.contains(&organizer) {
-            return Err(error("appointments.organizer_invited", 409, "whoever invites takes part already", "Leave the organizer out of attendees.", json!({})));
+            return Err(error(
+                "appointments.organizer_invited",
+                409,
+                "whoever invites takes part already",
+                "Leave the organizer out of attendees.",
+                json!({}),
+            ));
         }
     }
     Ok(json!({ "ok": true }))
@@ -287,7 +454,13 @@ pub fn check(host: &dyn Host, params: &Value) -> Result<Value, String> {
 pub fn check_answers(host: &dyn Host, params: &Value) -> Result<Value, String> {
     for e in changed(params) {
         if !written_by_module(host, e) {
-            return Err(error("appointments.answer_reserved", 409, "only the module writes answers", "Use appointments:respond.", json!({})));
+            return Err(error(
+                "appointments.answer_reserved",
+                409,
+                "only the module writes answers",
+                "Use appointments:respond.",
+                json!({}),
+            ));
         }
     }
     Ok(json!({ "ok": true }))
@@ -297,7 +470,13 @@ pub fn guard_delete(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let view = host.get(params["id"].as_str().unwrap_or_default())?;
     let open = attrs(&view, APPOINTMENT).is_some_and(|a| text(a, "status") != Some("cancelled"));
     if open && (first(&view, "attendees").is_some() || first(&view, "guests").is_some()) {
-        return Err(error("appointments.cancel_first", 409, "others are invited", "Set status to cancelled, so that they see it; delete afterwards.", json!({})));
+        return Err(error(
+            "appointments.cancel_first",
+            409,
+            "others are invited",
+            "Set status to cancelled, so that they see it; delete afterwards.",
+            json!({}),
+        ));
     }
     Ok(json!({ "ok": true }))
 }
