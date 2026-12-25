@@ -32,7 +32,7 @@ pub fn still_open(view: &Value) -> Result<(), String> {
         "appointments.frozen",
         409,
         "the appointment is long over and can no longer be changed or deleted",
-        "Copy it to make a new one.",
+        "It stays as it was; copy it to make a new one.",
         json!({}),
     ))
 }
@@ -102,8 +102,8 @@ pub fn past(host: &dyn Host) -> Result<Value, String> {
                 break 'pages;
             }
             seen += 1;
-            // An occurrence moved on its own waits for its series: a frozen one would keep the
-            // series from being deleted.
+            // An occurrence moved on its own waits for its series: a frozen one could no
+            // longer be cancelled together with it.
             if let Some(s) = first(v, "changedFrom") {
                 let done = match series.get(&s) {
                     Some(d) => *d,

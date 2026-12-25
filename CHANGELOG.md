@@ -17,7 +17,8 @@ First version, a pre-release. Needs kernel 0.13.0-alpha.2 or later. The componen
   module `tasks` on the day they are due.
 - Reminders by mail through the module `mail` (0.16.0-alpha.1 or later), once the administration has set up a
   mailbox for them.
-- Appointments are frozen some time after their last occurrence, 90 days unless configured otherwise.
+- Appointments are frozen 90 days after their last occurrence, unless configured otherwise. This is on from
+  the start and cannot be undone: a frozen appointment is neither changed nor deleted.
 
 Known limits:
 
@@ -25,4 +26,7 @@ Known limits:
 - The time of a whole series is changed by ending it and starting a new one.
 - With the module `tasks` active, its own calendar stands in the menu as well.
 - In tenants with very many appointments `busyData` and the calendar page refuse periods with more than 2000
-  candidates, and reminders may come late (see `docs/developer/operations.md`).
+  candidates.
+- A run sends about 20 reminders a minute. With large meetings or very many appointments some come late, in
+  the extreme not at all (see `docs/developer/operations.md`).
+- Empty `reminderMailbox` before you retire that mailbox: every run fails otherwise.

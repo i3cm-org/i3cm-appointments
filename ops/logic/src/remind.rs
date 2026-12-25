@@ -225,6 +225,8 @@ struct Run<'a> {
     groups: HashMap<String, Option<String>>,
     /// Someone was passed over for want of time.
     late: bool,
+    /// When working out who is to be told ends.
+    gather: i64,
 }
 
 impl Run<'_> {
@@ -250,11 +252,13 @@ impl Run<'_> {
                 f["after"] = after;
             }
             let page = self.sys.query(APPOINTMENT, &f)?;
+            // a page read is used, however long it took: else a slow run would never get anywhere
+            let until = GATHER.max(self.spent() + 1);
             for view in page["items"].as_array().into_iter().flatten() {
                 if round && view["id"].as_str().unwrap_or_default() > from.as_str() {
                     break 'pages;
                 }
-                if self.spent() >= GATHER {
+                if self.spent() >= until {
                     cut = true;
                     break 'pages;
                 }
@@ -340,7 +344,7 @@ impl Run<'_> {
             }
         }
         // answers are read one by one: only where they decide
-        if self.appointments[of].given.is_none() && self.spent() >= GATHER {
+        if self.appointments[of].given.is_none() && self.spent() >= self.gather {
             self.late = true;
             return Ok(None);
         }
@@ -434,6 +438,7 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
         ));
     }
     let sys = host.as_carrier("reminder")?;
+    let now = sys.now();
     let mailbox = match mailbox(&*sys)? {
         Ok(id) => id,
         Err(problem) => return Ok(json!({ "sent": 0, "problem": problem })),
@@ -443,7 +448,6 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
     let Some(most) = wanted.iter().filter_map(lead).max() else {
         return Ok(json!({ "sent": 0, "failed": 0, "more": false }));
     };
-    let now = sys.now();
     let from = start(now);
     let at = wanted.partition_point(|r| r["id"].as_str().unwrap_or_default() < from.as_str());
     wanted.rotate_left(at);
@@ -458,12 +462,14 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
         coming: vec![],
         groups: HashMap::new(),
         late: false,
+        gather: 0,
     };
     let mut more = run.read(reach(most))?;
+    run.gather = GATHER.max(run.spent() + 1);
 
     let mut ready: Vec<(Vec<Due>, Vec<Value>, &Value, String)> = vec![];
     for r in &wanted {
-        if run.spent() >= GATHER {
+        if run.spent() >= run.gather {
             more = true;
             break;
         }
@@ -532,7 +538,8 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
         // without an address nothing is noted: it is told once there is one
         let mut reached = vec![];
         for (news, told, r, calendar) in ready.by_ref() {
-            if let Some(to) = recipient(&*sys, calendar)? {
+            // nor is an account that cannot be read a reason to tell nobody
+            if let Ok(Some(to)) = recipient(&*sys, calendar) {
                 reached.push((news, told, r, to));
             }
             if reached.len() == BATCH {
