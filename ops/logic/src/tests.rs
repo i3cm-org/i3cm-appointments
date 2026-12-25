@@ -1261,3 +1261,115 @@ fn an_appointment_nobody_can_read_hides_no_busy_times() {
             .is_ok()
     );
 }
+
+#[test]
+fn whoever_moves_an_appointment_asks_who_is_busy_apart_from_it() {
+    let (k, [_, ben, carla, _]) = office();
+    let id = meet(&k, &[&ben], json!({}));
+    let ask = |who: &str, calendar: &str| {
+        k.as_(who).call(
+            "busyData",
+            json!({ "calendars": [calendar], "from": FROM, "to": TO, "except": id }),
+        )
+    };
+    assert_eq!(
+        ask("anna", &ben).unwrap()["calendars"][0]["busy"],
+        json!([])
+    );
+    // an invited person would learn from the difference who else takes part
+    assert_eq!(error_of(ask("ben", &carla)), "appointments.not_organizer");
+    assert_eq!(error_of(ask("carla", &ben)), "object.not_found");
+    let odd = json!({ "calendars": [ben], "from": FROM, "to": TO, "except": [id] });
+    assert_eq!(
+        error_of(k.call("busyData", odd)),
+        "appointments.missing_param"
+    );
+}
+
+#[test]
+fn an_appointment_tells_who_is_invited_and_what_they_answered() {
+    let (k, [_, ben, carla, club]) = office();
+    let id = meet(
+        &k,
+        &[&ben, &club],
+        json!({ "guests": [{ "name": "Mr Yilmaz" }] }),
+    );
+    for (who, reply) in [("ben", "declined"), ("carla", "accepted")] {
+        k.as_(who)
+            .call("respond", json!({ "id": id, "reply": reply }))
+            .unwrap();
+    }
+    let read = |who: &str| k.as_(who).call("appointmentData", json!({ "id": id }));
+    let d = read("anna").unwrap();
+    assert_eq!(
+        d["attendees"],
+        json!([
+            { "calendar": ben, "name": "Ben", "group": false, "reply": "declined" },
+            { "calendar": club, "name": "Club", "group": true, "reply": null },
+        ])
+    );
+    assert_eq!(
+        d["throughGroups"],
+        json!([{ "calendar": carla, "name": "Carla", "group": false, "reply": "accepted" }])
+    );
+    assert_eq!(d["guests"], json!([{ "name": "Mr Yilmaz", "reply": null }]));
+    assert_eq!(
+        (
+            d["mayChange"].clone(),
+            read("ben").unwrap()["mayChange"].clone()
+        ),
+        (json!(true), json!(false))
+    );
+    // a new time makes the answers outstanding here as well
+    k.call(
+        "busyData",
+        json!({ "calendars": [ben], "from": FROM, "to": TO }),
+    )
+    .unwrap();
+    k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "start": "2027-01-05T08:00:00Z" } } }]))
+        .unwrap();
+    assert_eq!(read("anna").unwrap()["throughGroups"], json!([]));
+}
+
+#[test]
+fn a_series_names_its_moved_occurrences_that_stand() {
+    let (k, [_, ben, ..]) = office();
+    let id = meet(&k, &[&ben], json!({ "recurrence": "FREQ=DAILY;COUNT=5" }));
+    let moved = k.call("changeOccurrence", json!({ "id": id, "originalStart": "2027-01-07T09:00:00Z", "start": "2027-01-07T13:00:00Z", "end": "2027-01-07T14:00:00Z" })).unwrap()["id"].clone();
+    let of = || k.call("appointmentData", json!({ "id": id })).unwrap()["moved"].clone();
+    assert_eq!(
+        of(),
+        json!([{ "id": moved, "title": "Site meeting", "location": null, "attendees": [ben] }])
+    );
+    k.direct(json!([{ "op": "update", "id": moved, "types": { APPOINTMENT: { "status": "cancelled" } } }]))
+        .unwrap();
+    assert_eq!(of(), json!([]));
+}
+
+#[test]
+fn the_settings_tell_whom_a_calendar_is_shared_with() {
+    let (k, [anna, _, carla, _]) = office();
+    let of = |who: &str| k.as_(who).call("settingsData", json!({})).unwrap();
+    assert_eq!(
+        of("anna"),
+        json!({ "calendar": anna, "sharedWith": [], "groupsWithout": [] })
+    );
+    k.call("shareCalendar", json!({ "with": carla })).unwrap();
+    assert_eq!(
+        of("anna")["sharedWith"],
+        json!([{ "calendar": carla, "name": "Carla" }])
+    );
+    // Carla shares nothing herself and opens no calendars for others
+    assert_eq!(
+        (
+            of("carla")["sharedWith"].clone(),
+            of("carla")["groupsWithout"].clone()
+        ),
+        (json!([]), Value::Null)
+    );
+    let fresh = K::new();
+    assert_eq!(
+        fresh.call("settingsData", json!({})).unwrap(),
+        json!({ "calendar": null, "sharedWith": [], "groupsWithout": [{ "id": "club", "name": "Club" }] })
+    );
+}

@@ -29,7 +29,8 @@ export const profiles: ProfileDef[] = [
   /** Opens calendars for others. Reads no appointments. */
   { name: "admin", includes: ["appointments:member"], rights: [
     { sign: "+", art: ["create"], types: ["appointments:Calendar"], room: "appointments/directory" },
-    { sign: "+", art: ["read"], types: ["base:Carrier"], room: "root" } ] },
+    // Group: a right on Carrier does not show the name of a group
+    { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group"], room: "root" } ] },
   /** Only for the module's account: keeps calendars with their rooms and assignments, places
    *  invitations and writes answers. */
   { name: "system",
@@ -71,7 +72,9 @@ export const filters: Record<string, FilterDef> = {
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
- *   occurrences in a period; calendarFileData gives an appointment as an iCalendar file.
+ *   occurrences in a period; appointmentData gives one appointment with its attendees and their
+ *   answers, settingsData whom the caller's calendar is shared with; calendarFileData gives an
+ *   appointment as an iCalendar file.
  * - guardFields keeps `revision`, `seriesEnd` and the answer of a guest for the module's account.
  *   onAppointmentStep counts `revision` when an update writes the time, and notes when a series ends. checkAppointments,
  *   checkAnswers and checkCalendars check the end state of each order; guardDelete keeps an
@@ -89,6 +92,8 @@ export const operations: OperationDef[] = [
   { name: "respond", impersonates: ["system"], humanOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
+  { name: "appointmentData", dataSource: true },
+  { name: "settingsData", impersonates: ["system"], humanOnly: true, dataSource: true },
   { name: "calendarFileData", dataSource: true },
   { name: "onAppointmentStep", impersonates: ["system"], hookOnly: true },
   { name: "guardFields", impersonates: ["system"], hookOnly: true },

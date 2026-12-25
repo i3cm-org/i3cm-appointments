@@ -105,7 +105,7 @@ pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": created(&out, &a)? }))
 }
 
-fn may_change(host: &dyn Host, id: &str) -> Result<(), String> {
+pub fn may_change(host: &dyn Host, id: &str) -> Result<(), String> {
     if host.may(id, "write")? {
         return Ok(());
     }

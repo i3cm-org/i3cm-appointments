@@ -1,9 +1,10 @@
 //! What others and the caller see: busy times without content, and the caller's agenda.
 
-use crate::invite::revision;
+use crate::invite::{may_change, revision};
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
 use crate::{
-    ANSWER, APPOINTMENT, CALENDAR, Host, all, attrs, calendar, end, error, first, ids, text,
+    ANSWER, APPOINTMENT, CALENDAR, GUEST, Host, all, attrs, calendar, end, error, first, ids,
+    not_an_appointment, param, text,
 };
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
@@ -73,6 +74,16 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
     for c in &asked {
         host.get(c)?;
     }
+    // whoever moves an appointment asks who is busy apart from it; only its organizer may, since the
+    // difference tells who takes part
+    let except = match &params["except"] {
+        Value::Null => None,
+        _ => Some(param(params, "except")?),
+    };
+    if let Some(id) = except {
+        host.get(id)?;
+        may_change(host, id)?;
+    }
     let sys = host.as_carrier("busy")?;
     // which attendees are groups: someone of the calendars asked for may have answered for one
     let mut groups: HashMap<String, bool> = HashMap::new();
@@ -81,7 +92,7 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let Some(a) = attrs(&view, APPOINTMENT) else {
             continue;
         };
-        if a.get("free") == Some(&json!(true)) {
+        if a.get("free") == Some(&json!(true)) || except.is_some_and(|x| view["id"] == x) {
             continue;
         }
         // one appointment that cannot be read must not hide everyone's busy times
@@ -204,4 +215,67 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
     };
     items.sort_by_key(|(s, _)| begin(s));
     Ok(json!({ "calendar": own, "items": items.into_iter().map(|(_, i)| i).collect::<Vec<_>>() }))
+}
+
+/// One appointment with who is invited and the answers that count, with the caller's rights.
+pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let id = param(params, "id")?;
+    let view = host.get(id)?;
+    let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+    let invited = end(host, &view, "attendees")?;
+    let mut replies = answers(host, &view, a, &invited)?;
+    // a calendar the caller cannot read stays in the list without a name
+    let row = |c: &String, reply: Option<String>| {
+        let seen = host.get(c).ok();
+        let of = seen.as_ref().and_then(|v| attrs(v, CALENDAR));
+        json!({
+            "calendar": c, "name": of.and_then(|x| text(x, "name")),
+            "group": of.and_then(|x| x.get("group")) == Some(&json!(true)), "reply": reply,
+        })
+    };
+    let attendees: Vec<Value> = invited
+        .iter()
+        .map(|c| {
+            let reply = replies.remove(c);
+            row(c, reply)
+        })
+        .collect();
+    // what is left was answered through a group
+    let mut through: Vec<(String, String)> = replies.into_iter().collect();
+    through.sort_unstable();
+    let through: Vec<Value> = through
+        .iter()
+        .map(|(c, r)| row(c, Some(r.clone())))
+        .collect();
+    let mut guests = vec![];
+    for g in end(host, &view, "guests")? {
+        if let Some(g) = attrs(&host.get(&g)?, GUEST) {
+            let reply = text(g, "reply").filter(|_| revision(g) == revision(a));
+            guests.push(json!({ "name": text(g, "name"), "reply": reply }));
+        }
+    }
+    // the occurrences moved on their own that still stand: what is done to the series means them as well
+    let mut moved = vec![];
+    for x in end(host, &view, "changedOccurrences")? {
+        let Ok(v) = host.get(&x) else { continue };
+        let Some(m) = attrs(&v, APPOINTMENT) else {
+            continue;
+        };
+        if text(m, "status") != Some("cancelled")
+            && first(&v, "organizer") == first(&view, "organizer")
+        {
+            moved.push(json!({ "id": x, "title": text(m, "title"), "location": text(m, "location"), "attendees": end(host, &v, "attendees")? }));
+        }
+    }
+    let mut out = json!({
+        "id": id, "title": text(a, "title"), "location": text(a, "location"), "status": a.get("status"), "moved": moved,
+        "series": text(a, "recurrence").is_some(), "mayChange": host.may(id, "write")?,
+        "attendees": attendees, "throughGroups": through, "guests": guests,
+    });
+    for k in ["start", "end", "firstDay", "lastDay", "recurrence"] {
+        if let Some(v) = text(a, k) {
+            out[k] = json!(v);
+        }
+    }
+    Ok(out)
 }

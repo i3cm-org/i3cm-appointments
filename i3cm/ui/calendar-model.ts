@@ -99,14 +99,15 @@ export async function directory(api: Fetch, own: string | null): Promise<{ calen
   return { calendars, truncated };
 }
 
-/** What the form for a new appointment holds: a local day and local times, or whole days. */
-export interface Draft { title: string; day: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[] }
+/** What the form holds: a local day and local times, or whole days. `last` is the day it ends, empty
+ *  when that is `day`. */
+export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[] }
 
 /** Whether the local times of a draft exist on its day: when summer time begins, an hour does not. */
 export function exists(d: Draft): boolean {
   if (d.allDay || !d.day) return true;
-  return [d.from, d.until].every((t) => {
-    const at = new Date(`${d.day}T${t}`);
+  return [[d.day, d.from], [d.last || d.day, d.until]].every(([day, t]) => {
+    const at = new Date(`${day}T${t}`);
     return !t || Number.isNaN(at.getTime()) || `${pad(at.getHours())}:${pad(at.getMinutes())}` === t.slice(0, 5);
   });
 }
@@ -114,8 +115,9 @@ export function exists(d: Draft): boolean {
 /** The period of a draft; `null` when it is incomplete, ends before it starts or does not exist. */
 export function periodOf(d: Draft): Period | null {
   if (!d.day || !exists(d)) return null;
-  if (d.allDay) return { firstDay: d.day, lastDay: d.day };
-  const [start, end] = [new Date(`${d.day}T${d.from}`), new Date(`${d.day}T${d.until}`)];
+  const last = d.last || d.day;
+  if (d.allDay) return last < d.day ? null : { firstDay: d.day, lastDay: last };
+  const [start, end] = [new Date(`${d.day}T${d.from}`), new Date(`${last}T${d.until}`)];
   if (!(start < end)) return null;
   return { start: start.toISOString(), end: end.toISOString() };
 }
@@ -148,8 +150,9 @@ export function clashes(p: Period, calendars: { calendar: string; busy: Period[]
 /** Calendars per request of `busyData` (the module's limit). */
 export const CHUNK = 50;
 
-/** Which attendees of a draft are busy at its time; none while the time is incomplete. */
-export async function busyDuring(api: Fetch, d: Draft): Promise<string[]> {
+/** Which attendees of a draft are busy at its time, apart from the appointment `except`; none while
+ *  the time is incomplete. */
+export async function busyDuring(api: Fetch, d: Draft, except?: string): Promise<string[]> {
   const p = periodOf(d);
   if (!p) return [];
   const from = "start" in p ? p.start : new Date(`${p.firstDay}T00:00:00`).toISOString();
@@ -157,8 +160,105 @@ export async function busyDuring(api: Fetch, d: Draft): Promise<string[]> {
   const to = next ? next.toISOString() : (p as { end: string }).end;
   const busy: string[] = [];
   for (let i = 0; i < d.attendees.length; i += CHUNK) {
-    const r = await op<{ calendars: { calendar: string; busy: Period[] }[] }>(api, "busyData", { calendars: d.attendees.slice(i, i + CHUNK), from, to });
+    const r = await op<{ calendars: { calendar: string; busy: Period[] }[] }>(api, "busyData", { calendars: d.attendees.slice(i, i + CHUNK), from, to, ...(except ? { except } : {}) });
     busy.push(...clashes(p, r.calendars));
   }
   return busy;
 }
+
+export interface Attendee { calendar: string; name: string | null; group: boolean; reply: Reply | null }
+
+/** An appointment as `appointmentData` gives it. */
+export interface Detail {
+  id: string;
+  title: string;
+  location: string | null;
+  series: boolean;
+  mayChange: boolean;
+  attendees: Attendee[];
+  throughGroups: Attendee[];
+  guests: { name: string; reply: Reply | null }[];
+  moved: { id: string; title: string; location: string | null; attendees: string[] }[];
+  start?: string;
+  firstDay?: string;
+}
+
+/** The draft of an occurrence that exists. */
+export function draftOf(i: Item, detail: Detail): Draft {
+  const clock = (x: string) => { const d = new Date(x); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const [day, last] = i.firstDay && i.lastDay ? [i.firstDay, i.lastDay] : [dayKey(new Date(i.start!)), dayKey(new Date(i.end!))];
+  return {
+    title: detail.title, day, last: last === day ? "" : last,
+    from: i.start ? clock(i.start) : "", until: i.end ? clock(i.end) : "", allDay: !!i.firstDay,
+    location: detail.location ?? "", repeat: "", attendees: detail.attendees.map((a) => a.calendar),
+  };
+}
+
+/** Whether an occurrence is the first of its series: the series cannot end before it. */
+export function isFirst(i: Item, detail: Detail): boolean {
+  return i.firstDay ? i.firstDay === detail.firstDay : new Date(i.start!).getTime() === new Date(detail.start!).getTime();
+}
+
+/** What a change of a series means: this occurrence, or the series. */
+export type Scope = "one" | "all";
+const APPOINTMENT = "appointments:Appointment";
+
+/** What to send for a changed draft: an operation, or an order. `null` when nothing changed,
+ *  `undefined` when the draft is incomplete. Only what changed is written: a time written again
+ *  would ask everyone to answer anew. What changes in a whole series changes in the occurrences
+ *  `apart` that were moved on their own as well, unless they had a title or place of their own. */
+export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detail["moved"] = []): { op: string; params: object } | { order: object[] } | null | undefined {
+  const title = d.title.trim(), location = d.location.trim();
+  if (!title) return undefined;
+  const end = (x: Draft) => x.last || x.day;
+  const starts = d.day !== was.day || (!d.allDay && d.from !== was.from);
+  const ends = end(d) !== end(was) || (!d.allDay && d.until !== was.until);
+  const moved = starts || ends;
+  const texts = { ...(title !== was.title ? { title } : {}), ...(location !== was.location ? { location } : {}) };
+  const same = i.firstDay ? { firstDay: i.firstDay, lastDay: i.lastDay } : { start: i.start, end: i.end };
+  const p = moved ? periodOf(d) : null;
+  // a side nobody touched stays exactly as it is, also in the hour that summer time repeats
+  const side = p && "start" in p
+    ? { ...(starts ? { start: p.start } : {}), ...(ends ? { end: p.end } : {}) }
+    : p;
+  const time = moved ? p && { ...same, ...side } : same;
+  if (i.series && scope === "one") {
+    if (!time) return undefined;
+    return moved || Object.keys(texts).length ? { op: "changeOccurrence", params: { id: i.id, originalStart: i.occurrence, ...texts, ...time } } : null;
+  }
+  // the time of a whole series stays: its form shows the time of one occurrence
+  if (!i.series && !time) return undefined;
+  const values = { ...texts, ...("location" in texts && !location ? { location: null } : {}), ...(!i.series && side ? side : {}) };
+  const order: object[] = Object.keys(values).length ? [{ op: "update", id: i.id, types: { [APPOINTMENT]: values } }] : [];
+  for (const c of was.attendees) if (!d.attendees.includes(c)) order.push({ op: "unlink", id: i.id, end: "attendees", target: c });
+  for (const c of d.attendees) if (!was.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: i.id, to: c });
+  for (const m of order.length && i.series ? apart : []) {
+    const own: Record<string, string | null> = {};
+    if ("title" in values && m.title === was.title) own.title = title;
+    if ("location" in values && (m.location ?? "") === was.location) own.location = location || null;
+    if (Object.keys(own).length) order.push({ op: "update", id: m.id, types: { [APPOINTMENT]: own } });
+    for (const c of was.attendees) if (!d.attendees.includes(c) && m.attendees.includes(c)) order.push({ op: "unlink", id: m.id, end: "attendees", target: c });
+    for (const c of d.attendees) if (!was.attendees.includes(c) && !m.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: m.id, to: c });
+  }
+  return order.length ? { order } : null;
+}
+
+/** The day `last` moved as far as the first day moved, so that an appointment keeps its length. */
+export function keepLength(from: string, to: string, last: string): string {
+  if (!from || !to || !last) return last;
+  const at = (x: string) => new Date(`${x}T12:00:00`);
+  return dayKey(plus(at(last), Math.round((at(to).getTime() - at(from).getTime()) / 86400000)));
+}
+
+/** Cancels appointments: they stay visible as cancelled. */
+export function cancelling(ids: string[]): object[] {
+  return ids.map((id) => ({ op: "update", id, types: { [APPOINTMENT]: { status: "cancelled" } } }));
+}
+
+/** Writes several operations as one order: all of them or none. */
+export async function order(api: Fetch, ops: object[]): Promise<void> {
+  await api("/v1/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops }) });
+}
+
+/** What `settingsData` tells; `groupsWithout` is `null` for whoever opens no calendars for others. */
+export interface Settings { calendar: string | null; sharedWith: { calendar: string; name: string | null }[]; groupsWithout: { id: string; name: string | null }[] | null }

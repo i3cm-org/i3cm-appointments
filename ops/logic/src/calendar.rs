@@ -63,6 +63,12 @@ fn name_of(view: &Value) -> Option<String> {
     text(attrs(view, "base:Account")?, "login").map(String::from)
 }
 
+fn lies_at(view: &Value, room: &str) -> bool {
+    view["rooms"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|r| r == room))
+}
+
 /// The assignments of a profile of this module at a room to a holder. Asked for by profile: the
 /// holder's own list also names assignments of other modules, which this account cannot read.
 fn assigned(
@@ -75,12 +81,7 @@ fn assigned(
     let found = all(sys, ASSIGNMENT, &wh, usize::MAX)?;
     Ok(found
         .iter()
-        .filter(|a| {
-            a["rooms"]
-                .as_array()
-                .is_some_and(|r| r.iter().any(|r| r == room))
-                && first(a, "holder").as_deref() == Some(holder)
-        })
+        .filter(|a| lies_at(a, room) && first(a, "holder").as_deref() == Some(holder))
         .filter_map(|a| a["id"].as_str().map(String::from))
         .collect())
 }
@@ -165,11 +166,15 @@ pub fn open(host: &dyn Host) -> Result<Value, String> {
     ensure(&*host.as_carrier("system")?, &host.me(), None)
 }
 
-pub fn open_for(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    let owner = param(params, "owner")?;
+fn opens_for_others(host: &dyn Host) -> Result<bool, String> {
     let rooms = host.rooms()?;
     let directory = rooms["appointments/directory"].as_str().unwrap_or_default();
-    if !host.may(directory, "create@appointments:Calendar")? {
+    host.may(directory, "create@appointments:Calendar")
+}
+
+pub fn open_for(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let owner = param(params, "owner")?;
+    if !opens_for_others(host)? {
         return Err(error(
             "appointments.not_admin",
             409,
@@ -230,6 +235,53 @@ pub fn unshare(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     Ok(json!({ "calendar": calendar["id"], "ended": ended }))
+}
+
+/// What the caller may set up: whom its calendar is shared with and, for the administration, the
+/// groups that have no calendar yet (`null` for everyone else).
+pub fn settings(host: &dyn Host) -> Result<Value, String> {
+    let sys = host.as_carrier("system")?;
+    let me = host.me();
+    let own = mine(host)?
+        .into_iter()
+        .find(|c| first(c, "owner").as_deref() == Some(&me));
+    let mut shared = vec![];
+    if let Some(at) = own.as_ref().and_then(|c| first(c, "ownRoom")) {
+        for a in all(
+            &*sys,
+            ASSIGNMENT,
+            &format!("profile = '{READER}'"),
+            usize::MAX,
+        )? {
+            if !lies_at(&a, &at) {
+                continue;
+            }
+            let Some(holder) = first(&a, "holder") else {
+                continue;
+            };
+            for c in all_ends(&*sys, &holder, "calendar")? {
+                let view = sys.get(&c)?;
+                let name = attrs(&view, CALENDAR).and_then(|x| text(x, "name"));
+                shared.push(json!({ "calendar": c, "name": name }));
+            }
+        }
+    }
+    let mut groups = Value::Null;
+    if opens_for_others(host)? {
+        let mut without = vec![];
+        for g in all(&*sys, "base:Group", "name.exists()", usize::MAX)? {
+            let id = g["id"].as_str().unwrap_or_default();
+            // only groups the caller sees, as the caller sees them; the module's account sees all
+            let Ok(seen) = host.get(id) else { continue };
+            if all_ends(&*sys, id, "calendar")?.is_empty() {
+                without.push(json!({ "id": id, "name": name_of(&seen) }));
+            }
+        }
+        groups = json!(without);
+    }
+    Ok(
+        json!({ "calendar": own.map(|c| c["id"].clone()), "sharedWith": shared, "groupsWithout": groups }),
+    )
 }
 
 /// Transaction hook: only the module writes calendars.
