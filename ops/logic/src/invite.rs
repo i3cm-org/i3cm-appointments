@@ -1,5 +1,6 @@
 //! Appointments: inviting, changing single occurrences, answering, and the rules on the end state.
 
+use crate::freeze::{is_frozen, still_open};
 use crate::time::{Span, Times, normal_key, stamp, zone_named};
 use crate::{
     ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids,
@@ -139,6 +140,7 @@ fn occurrence(host: &dyn Host, params: &Value, key: &str) -> Result<(Value, Time
         )
     })?;
     may_change(host, id)?;
+    still_open(&view)?;
     Ok((view, times, span))
 }
 
@@ -217,6 +219,7 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     let times = Times::read(a)?;
     may_change(host, id)?;
+    still_open(&view)?;
     let Some(old) = &times.rule else {
         return Err(error(
             "appointments.no_series",
@@ -255,7 +258,9 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         let after = text(m, "originalStart").is_some_and(|k| k >= cut.as_str());
+        // a frozen one took place long ago
         if after
+            && !is_frozen(&v)
             && text(m, "status") != Some("cancelled")
             && first(&v, "organizer") == first(&view, "organizer")
         {
@@ -319,6 +324,7 @@ pub fn respond(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let view = host.get(id)?;
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+    still_open(&view)?;
     if text(a, "status") == Some("cancelled") {
         return Err(error(
             "appointments.cancelled",

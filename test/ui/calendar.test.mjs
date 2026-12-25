@@ -9,7 +9,7 @@ const ui = process.env.I3CM_FRAME_UI;
 if (!ui) throw new Error("set I3CM_FRAME_UI to the frame's ui/ directory");
 const { installDom, settle } = await import(pathToFileURL(path.join(ui, "lib", "testing.js")).href);
 installDom();
-const { busyDuring, byDay, change, clashes, daysOf, draftOf, exists, guestOf, isFirst, keepLength, op, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
+const { busyDuring, byDay, change, clashes, copyOf, daysOf, draftOf, exists, guestOf, isFirst, keepLength, op, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
 
 const item = (x) => ({ id: "a", title: "Site meeting", status: "confirmed", series: false, organizes: false, invited: true, outstanding: true, reply: null, occurrence: "", ...x });
 
@@ -424,4 +424,43 @@ test("a wrong address keeps the form open", async () => {
   await rest();
   assert.match(words(c), /guest-bad-email/);
   assert.equal(calls.some(([n]) => n === "schedule"), false);
+});
+
+test("a copy takes the people without their answers, a day to come and what the form does not show", () => {
+  const i = item({ organizes: true, series: true, start: "2027-01-05T21:00:00Z", end: "2027-01-05T23:30:00Z" });
+  const detail = {
+    title: "Talk", location: "Hall", status: "tentative", description: "bring plans", free: false, concerns: ["p1"],
+    attendees: [{ calendar: "b", name: "Ben", reply: "accepted" }, { calendar: "gone", name: null, reply: null }],
+    guests: [{ id: "g", name: "Z", email: "z@example.org", reply: "accepted" }],
+  };
+  const d = copyOf(i, detail, [{ id: "b", name: "Ben" }], "2027-03-01");
+  assert.deepEqual([d.day, d.last, d.repeat, d.attendees, d.guests], ["2027-03-01", "2027-03-02", "", ["b"], [{ name: "Z", email: "z@example.org" }]]);
+  assert.deepEqual(request(d, "Europe/Berlin"), {
+    title: "Talk", location: "Hall", description: "bring plans", concerns: ["p1"], tentative: true, zone: "Europe/Berlin", attendees: ["b"],
+    guests: [{ name: "Z", email: "z@example.org" }], start: "2027-03-01T21:00:00.000Z", end: "2027-03-01T23:30:00.000Z",
+  });
+  assert.equal(copyOf(i, detail, [], "2027-01-01").day, "2027-01-05");
+});
+
+test("what is frozen can only be copied, and the copy is a new appointment", async () => {
+  const { c, calls, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [
+      item({ organizes: true, invited: false, frozen: true, firstDay: "2027-01-05", lastDay: "2027-01-05" }),
+      item({ id: "v", frozen: true, start: "2027-01-06T09:00:00Z", end: "2027-01-06T10:00:00Z" })] }),
+    objects: () => [{ id: "me", displayName: "Me" }],
+    appointmentData: () => ({ id: "a", title: "Site meeting", location: null, series: false, mayChange: false, room: null, moved: [], throughGroups: [], guests: [],
+      attendees: [{ calendar: "b", name: "Ben", group: false, reply: "declined" }] }),
+    busyData: (b) => ({ calendars: b.calendars.map((x) => ({ calendar: x, busy: [] })) }),
+    schedule: () => ({ id: "n" }),
+  });
+  assert.equal(named(c, "appointments-calendar-edit"), undefined);
+  assert.equal(named(c, "appointments-calendar-reply-accepted"), undefined);
+  press(named(c, "appointments-calendar-copy"));
+  await rest();
+  assert.ok(field(c, "b"), "whoever was invited stands in the list");
+  enter(c, "day", { value: "2031-02-03" });
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  assert.deepEqual(calls.find(([n]) => n === "schedule")[1], { title: "Site meeting", attendees: ["b"], firstDay: "2031-02-03", lastDay: "2031-02-03" });
+  assert.equal(calls.some(([n]) => n === "orders"), false);
 });

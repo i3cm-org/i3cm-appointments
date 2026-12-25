@@ -1,4 +1,4 @@
-import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef } from "@i3cm/lib";
+import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, ScheduleDef } from "@i3cm/lib";
 
 /** Appointments with several participants, for other modules to use. Requires only the base. */
 export const module = { name: "appointments", requires: ["base"], version: "0.1.0-dev", minKernel: "0.13.0" };
@@ -26,13 +26,14 @@ export const profiles: ProfileDef[] = [
    *  owner is invited to stays with whoever invited. */
   { name: "reader", assign: "data", rights: [
     { sign: "+", art: ["read"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"] } ] },
-  /** Opens calendars for others. Reads no appointments. */
+  /** Opens calendars for others and sets when past appointments are frozen. Reads no appointments. */
   { name: "admin", includes: ["appointments:member"], rights: [
     { sign: "+", art: ["create"], types: ["appointments:Calendar"], room: "appointments/directory" },
+    { sign: "+", art: ["read", "write", "create"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" },
     // Group: a right on Carrier does not show the name of a group
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group"], room: "root" } ] },
   /** Only for the module's account: keeps calendars with their rooms and assignments, places
-   *  invitations and writes answers. */
+   *  invitations, writes answers and freezes what is long over. */
   { name: "system",
     selfService: "module account: makes calendars and writes answers inside operations that check the caller first",
     rights: [
@@ -42,6 +43,8 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "appointments/calendars" },
     // delete: the kernel lets an account assign only rights it holds itself (profile organizer)
     { sign: "+", art: ["read", "write", "create", "delete", "place", "remove"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
+    { sign: "+", art: ["freeze"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
+    { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" },
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
   /** Only for the module's second account: reads to compute busy times, and can grant nothing. */
   { name: "busyReader", rights: [
@@ -58,6 +61,8 @@ export const placements = [
 export const filters: Record<string, FilterDef> = {
   /** Appointments that take place. */
   active: { type: "appointments:Appointment", where: "status != 'cancelled'" },
+  /** Appointments that cannot be frozen yet, since work of some module still hangs at them. */
+  heldOpen: { type: "appointments:Appointment", where: "_freezable = false and _frozen = false" },
 };
 
 /**
@@ -71,6 +76,7 @@ export const filters: Record<string, FilterDef> = {
  * - endSeries ends a series at a day: what took place stays, later occurrences moved on their own
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
+ * - freezePast freezes appointments long over; only the schedule runs it.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
  *   occurrences in a period; appointmentData gives one appointment with its attendees and their
  *   answers, settingsData whom the caller's calendar is shared with; calendarFileData gives an
@@ -90,6 +96,7 @@ export const operations: OperationDef[] = [
   { name: "changeOccurrence" },
   { name: "endSeries", impersonates: ["system"], humanOnly: true },
   { name: "respond", impersonates: ["system"], humanOnly: true },
+  { name: "freezePast", impersonates: ["system"] },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
   { name: "appointmentData", dataSource: true },
@@ -114,3 +121,5 @@ export const hooks: HookDef[] = [
   { type: "appointments:Answer", phase: "transaction", on: ["create", "update", "attach", "detach", "delete", "link", "unlink"], op: "checkAnswers" },
   { type: "appointments:Calendar", phase: "transaction", on: ["create", "update", "attach", "detach", "delete"], op: "checkCalendars" },
 ];
+/** Each run takes a portion; what is left waits for the next one. */
+export const schedules: ScheduleDef[] = [ { op: "freezePast", rrule: "FREQ=HOURLY;BYMINUTE=20" } ];

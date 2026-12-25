@@ -159,3 +159,6 @@ appointments-calendar-guests-hint = Guests get no mail yet. Please let them know
 appointments-calendar-guest-bad-email = This email address is not valid.
 appointments-calendar-left-out-one = Attendees and guests change only for the whole series. Choose “The whole series”, or take this change back.
 appointments-calendar-left-out-all = Day and time change only for a single occurrence. Choose “Only this occurrence”, or take this change back.
+appointments-calendar-copy = Copy
+appointments-Config-name = Configuration of appointments
+appointments-Config-description = Configuration of appointments

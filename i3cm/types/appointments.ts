@@ -1,5 +1,5 @@
 import { ns, indexed, partOf, noFreeze, Ref, Text, DateTime, LocalDate, Int, Enum, Formatted, Recurrence } from "@i3cm/lib";
-import { Carrier, Room } from "@i3cm/base";
+import { Carrier, ModuleConfig, Room } from "@i3cm/base";
 
 /**
  * The calendar of a person or a group. It lies in the directory room, where members of the module
@@ -92,4 +92,11 @@ export class Guest {
   repliedAt?: DateTime;
   /** The revision of the appointment the reply was given to. */
   revision?: Int;
+}
+
+/** The module's configuration in the tenant. */
+@ns("appointments")
+export class Config extends ModuleConfig {
+  /** Days after its last occurrence when an appointment is frozen: 90 if empty, never if 0. Freezing cannot be undone. */
+  freezeAfterDays?: Int;
 }

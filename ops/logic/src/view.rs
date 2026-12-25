@@ -1,5 +1,6 @@
 //! What others and the caller see: busy times without content, and the caller's agenda.
 
+use crate::freeze::is_frozen;
 use crate::invite::{may_change, revision};
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
 use crate::{
@@ -198,6 +199,7 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 "id": view["id"], "title": a.get("title"), "location": a.get("location"), "status": a.get("status"),
                 "series": times.rule.is_some(), "organizer": organizer, "organizes": organizes,
                 "invited": invited, "reply": reply, "outstanding": invited && reply.is_none(), "occurrence": s.key(),
+                "frozen": is_frozen(&view),
             });
             if let (Some(i), Value::Object(t)) = (item.as_object_mut(), s.json()) {
                 i.extend(t);
@@ -261,8 +263,9 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .map(|(c, r)| row(c, Some(r.clone())))
         .collect();
     let guests = guests_of(host, &view, a)?;
-    let may_change = host.may(id, "write")?;
-    // the occurrences moved on their own that still stand: what is done to the series means them as well
+    let may_change = !is_frozen(&view) && host.may(id, "write")?;
+    // the occurrences moved on their own that still stand and can be changed: what is
+    // done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let Ok(v) = host.get(&x) else { continue };
@@ -270,6 +273,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         if text(m, "status") != Some("cancelled")
+            && !is_frozen(&v)
             && first(&v, "organizer") == first(&view, "organizer")
         {
             moved.push(json!({
@@ -285,8 +289,9 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
     };
     let mut out = json!({
         "id": id, "title": text(a, "title"), "location": text(a, "location"), "status": a.get("status"), "moved": moved,
-        "series": text(a, "recurrence").is_some(), "mayChange": may_change, "room": room,
+        "series": text(a, "recurrence").is_some(), "mayChange": may_change, "frozen": is_frozen(&view), "room": room,
         "attendees": attendees, "throughGroups": through, "guests": guests,
+        "description": text(a, "description"), "free": a.get("free") == Some(&json!(true)), "concerns": a.get("concerns"),
     });
     for k in ["start", "end", "firstDay", "lastDay", "recurrence"] {
         if let Some(v) = text(a, k) {

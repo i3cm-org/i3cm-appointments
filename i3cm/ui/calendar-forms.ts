@@ -147,7 +147,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     }) }),
     el("label", { class: "appt-field" }, desk.t(text("field-last")), lastInput),
     ...clock,
-    ...(item ? [] : [field("allDay", { type: "checkbox", onchange: timed((v) => (d.allDay = v.checked)) })]));
+    ...(item ? [] : [field("allDay", { type: "checkbox", checked: d.allDay, onchange: timed((v) => (d.allDay = v.checked)) })]));
   const replies = new Map((detail?.attendees ?? []).filter((a) => !a.group).map((a) => [a.calendar, a.reply] as const));
   const invited = el("div", { class: "appt-fields appt-wide" },
     people(desk, calendars, d.attendees, (ids) => { d.attendees = ids; void check(); }, replies));

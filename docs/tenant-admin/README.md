@@ -9,7 +9,22 @@
 | Profile | For | Gives |
 |---|---|---|
 | `appointments:member` | people | read the directory of calendars, and so invite and ask for busy times |
-| `appointments:admin` | administration | open calendars for others; reads no appointments |
+| `appointments:admin` | administration | open calendars for others, set when past appointments are frozen; reads no appointments |
+
+## Past appointments are frozen
+
+90 days after its last occurrence an appointment is frozen, with its answers and guests. Everyone who saw
+it still does, but nobody changes or deletes it any more. **This cannot be undone**: the names and mail
+addresses of guests then stay until the operator redacts them. To set another number of days, or `0` to
+freeze nothing, create the configuration once and change it later like any object:
+
+```json
+{"ops": [{"op": "create", "ref": "c", "room": "<id of the room appointments>",
+          "types": {"appointments:Config": {"freezeAfterDays": 365}}}]}
+```
+
+(`POST /v1/orders`; `GET /v1/rooms` lists the ids of the rooms, `GET /v1/modules/appointments/config`
+shows the configuration.) What is frozen already stays frozen.
 
 The profiles `organizer`, `invitee` and `reader` are assigned by the module. Do not assign them by hand.
 

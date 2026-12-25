@@ -19,6 +19,9 @@ struct Obj {
     rooms: Vec<String>,
     /// (reference, target)
     links: Vec<(String, String)>,
+    frozen: bool,
+    /// Work of another module hangs here.
+    held: bool,
 }
 
 #[derive(Default)]
@@ -156,7 +159,7 @@ impl K {
             .collect();
         let types: Vec<Value> = o.types.keys().map(|t| json!({ "type": t })).collect();
         Some(
-            json!({ "id": id, "types": types, "parts": parts, "references": refs, "rooms": o.rooms, "room": o.rooms.first(), "placements": own }),
+            json!({ "id": id, "types": types, "parts": parts, "references": refs, "rooms": o.rooms, "room": o.rooms.first(), "placements": own, "frozen": o.frozen }),
         )
     }
 
@@ -249,6 +252,25 @@ impl Host for K {
 
     fn query(&self, t: &str, filter: &Value) -> Result<Value, String> {
         let wh = filter["where"].as_str().unwrap_or_default();
+        // the two filters of freezePast; the times are taken out of the expression
+        let part = |v: &Value, k: &str| {
+            text(attrs(v, t).unwrap(), k)
+                .map(String::from)
+                .unwrap_or("~".into())
+        };
+        let limit = |k: &str| {
+            wh.split(&format!("{k} < '"))
+                .nth(1)
+                .and_then(|x| x.split('\'').next())
+                .unwrap_or("")
+                .to_string()
+        };
+        let past = |v: &Value| {
+            part(v, "seriesEnd") < limit("seriesEnd")
+                || part(v, "recurrence") == "~"
+                    && (part(v, "end") < limit("(end") || part(v, "lastDay") < limit("lastDay"))
+        };
+        let held = |v: &Value| self.w.borrow().objects[v["id"].as_str().unwrap()].held;
         let all: Vec<String> = self
             .w
             .borrow()
@@ -260,6 +282,8 @@ impl Host for K {
         let items: Vec<Value> = all
             .iter()
             .filter_map(|id| self.view(id))
+            .filter(|v| !wh.ends_with(":heldOpen") || held(v))
+            .filter(|v| !wh.starts_with("_frozen = false") || v["frozen"] != true && past(v))
             .filter(|v| wh != "owner = %me" || self.holders().contains(&first(v, "owner").unwrap()))
             .filter(|v| {
                 !wh.starts_with("profile = ")
@@ -306,6 +330,12 @@ impl Host for K {
                 _ => {}
             }
             let mut w = self.w.borrow_mut();
+            if op["op"] == "freeze" {
+                let o = w.objects.get_mut(op["id"].as_str().unwrap()).unwrap();
+                assert!(!o.held, "one held open fails the whole order");
+                o.frozen = true;
+                continue;
+            }
             let (id, kind) = match op["op"].as_str().unwrap() {
                 "create" => {
                     w.next += 1;
@@ -321,7 +351,7 @@ impl Host for K {
                         Obj {
                             types,
                             rooms: vec![op["room"].as_str().unwrap().into()],
-                            links: vec![],
+                            ..Default::default()
                         },
                     );
                     names.insert(op["ref"].as_str().unwrap().into(), id.clone());
@@ -1399,4 +1429,140 @@ fn the_settings_tell_whom_a_calendar_is_shared_with() {
         fresh.call("settingsData", json!({})).unwrap(),
         json!({ "calendar": null, "sharedWith": [], "groupsWithout": [{ "id": "club", "name": "Club" }] })
     );
+}
+
+#[test]
+fn what_is_long_over_is_frozen_once() {
+    let (k, [_, ben, ..]) = office();
+    let sys = k.as_(SYSTEM);
+    // now is 24 December 2026, 90 days before is 25 September
+    let at = |day: &str| json!({ "start": format!("{day}T09:00:00Z"), "end": format!("{day}T10:00:00Z") });
+    let with = |mut v: Value, more: Value| {
+        v.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        v
+    };
+    let old = meet(&k, &[&ben], at("2026-09-25"));
+    let young = meet(&k, &[&ben], at("2026-09-26"));
+    let held = meet(&k, &[], at("2026-01-05"));
+    k.w.borrow_mut().objects.get_mut(&held).unwrap().held = true;
+    let over = meet(
+        &k,
+        &[],
+        with(
+            at("2026-01-05"),
+            json!({ "recurrence": "FREQ=DAILY;COUNT=3" }),
+        ),
+    );
+    let runs = meet(
+        &k,
+        &[&ben],
+        with(at("2026-01-05"), json!({ "recurrence": "FREQ=DAILY" })),
+    );
+    let whole = |d: &str| {
+        k.call(
+            "schedule",
+            json!({ "title": "x", "firstDay": d, "lastDay": d }),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let (day, next_day) = (whole("2026-09-24"), whole("2026-09-25"));
+    let moved = k.call("changeOccurrence", json!({ "id": runs, "originalStart": "2026-01-06T09:00:00Z", "start": "2026-01-06T13:00:00Z", "end": "2026-01-06T14:00:00Z" })).unwrap()["id"].as_str().unwrap().to_string();
+
+    assert_eq!(
+        error_of(k.call("freezePast", json!({}))),
+        "appointments.schedule_only"
+    );
+    assert_eq!(
+        sys.call("freezePast", json!({})).unwrap(),
+        json!({ "frozen": 4, "more": false })
+    );
+    let frozen = |id: &str| k.get(id).unwrap()["frozen"] == true;
+    assert_eq!([&old, &over, &day, &moved].map(|x| frozen(x)), [true; 4]);
+    assert_eq!(
+        [&young, &held, &runs, &next_day].map(|x| frozen(x)),
+        [false; 4]
+    );
+    assert_eq!(sys.call("freezePast", json!({})).unwrap()["frozen"], 0);
+
+    // it stays readable, and says that it cannot be changed
+    let d = k.call("appointmentData", json!({ "id": old })).unwrap();
+    assert_eq!(
+        [&d["frozen"], &d["mayChange"], &d["room"]],
+        [&json!(true), &json!(false), &Value::Null]
+    );
+    assert_eq!(
+        error_of(
+            k.as_("ben")
+                .call("respond", json!({ "id": old, "reply": "accepted" }))
+        ),
+        "appointments.frozen"
+    );
+    assert_eq!(
+        error_of(k.call(
+            "skipOccurrence",
+            json!({ "id": over, "start": "2026-01-06T09:00:00Z" })
+        )),
+        "appointments.frozen"
+    );
+    // the series goes on, and what is frozen of it stands in nobody's way
+    assert_eq!(
+        k.call("appointmentData", json!({ "id": runs })).unwrap()["moved"],
+        json!([])
+    );
+    assert_eq!(
+        k.call("endSeries", json!({ "id": runs, "from": "2026-01-06" }))
+            .unwrap()["cancelled"],
+        0
+    );
+}
+
+#[test]
+fn the_configuration_says_when_to_freeze() {
+    let (k, _) = office();
+    let sys = k.as_(SYSTEM);
+    meet(
+        &k,
+        &[],
+        json!({ "start": "2026-12-20T09:00:00Z", "end": "2026-12-20T10:00:00Z" }),
+    );
+    let set = |days: i64| {
+        let o = Obj {
+            types: [(
+                CONFIG.to_string(),
+                json!({ "freezeAfterDays": days })
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+            )]
+            .into(),
+            ..Default::default()
+        };
+        k.w.borrow_mut().objects.insert("config".into(), o);
+        sys.call("freezePast", json!({})).unwrap()
+    };
+    assert_eq!(set(0), json!({ "frozen": 0, "off": true }));
+    assert_eq!(set(i64::MAX)["frozen"], 0);
+    assert_eq!(set(5)["frozen"], 0);
+    assert_eq!(set(4)["frozen"], 1);
+}
+
+#[test]
+fn a_run_freezes_a_portion() {
+    let (k, _) = office();
+    for _ in 0..freeze::PORTION + 1 {
+        meet(
+            &k,
+            &[],
+            json!({ "start": "2026-01-05T09:00:00Z", "end": "2026-01-05T10:00:00Z" }),
+        );
+    }
+    let sys = k.as_(SYSTEM);
+    let run = || sys.call("freezePast", json!({})).unwrap();
+    assert_eq!(run(), json!({ "frozen": freeze::PORTION, "more": true }));
+    assert_eq!(run(), json!({ "frozen": 1, "more": false }));
 }

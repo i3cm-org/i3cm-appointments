@@ -50,6 +50,13 @@ to the series (`changedFrom`, `originalStart`); the series leaves its original s
 appointments, as the account `busy`, which can read and nothing else. It answers joined periods without
 ids, titles or counts.
 
+## What is over is frozen
+
+The schedule `freezePast` freezes appointments some time after their last occurrence. An occurrence moved
+on its own is frozen by its own time, also while its series goes on; operations on the series then leave
+it out. An order fails as a whole, so the run first asks the kernel which appointments cannot be frozen
+(`heldOpen`) and leaves them out.
+
 ## `concerns` holds ids
 
 What an appointment is about is kept as ids, not as references. A reference keeps its target from being
