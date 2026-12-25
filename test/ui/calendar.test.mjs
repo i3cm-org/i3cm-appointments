@@ -9,7 +9,7 @@ const ui = process.env.I3CM_FRAME_UI;
 if (!ui) throw new Error("set I3CM_FRAME_UI to the frame's ui/ directory");
 const { installDom, settle } = await import(pathToFileURL(path.join(ui, "lib", "testing.js")).href);
 installDom();
-const { busyDuring, byDay, change, clashes, daysOf, draftOf, exists, isFirst, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
+const { busyDuring, byDay, change, clashes, daysOf, draftOf, exists, isFirst, keepLength, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
 
 const item = (x) => ({ id: "a", title: "Site meeting", status: "confirmed", series: false, organizes: false, invited: true, outstanding: true, reply: null, occurrence: "", ...x });
 
@@ -172,7 +172,7 @@ test("only what changed is written, so that answers stay valid", () => {
   assert.equal(with_({}), null);
   assert.deepEqual(with_({ title: " Site " }), { order: [update({ title: "Site" })] });
   assert.deepEqual(with_({ until: "12:00", attendees: ["c"] }), { order: [
-    update({ start: "2027-01-05T09:00:00.000Z", end: "2027-01-05T11:00:00.000Z" }),
+    update({ end: "2027-01-05T11:00:00.000Z" }),
     { op: "unlink", id: "a", end: "attendees", target: "b" },
     { op: "link", reference: "appointments:Appointment.attendees", from: "a", to: "c" }] });
   assert.equal(with_({ until: "09:00" }), undefined);
@@ -196,7 +196,8 @@ test("an appointment over several days keeps its days", () => {
   const i = mine({ start: "2027-01-05T20:00:00Z", end: "2027-01-06T01:00:00Z" });
   const was = draftOf(i, detail());
   assert.deepEqual([was.day, was.last], ["2027-01-05", "2027-01-06"]);
-  assert.deepEqual(change(i, was, { ...was, from: "22:00" }, "one").order[0].types["appointments:Appointment"], { start: "2027-01-05T21:00:00.000Z", end: "2027-01-06T01:00:00.000Z" });
+  assert.deepEqual(change(i, was, { ...was, from: "22:00" }, "one").order[0].types["appointments:Appointment"], { start: "2027-01-05T21:00:00.000Z" });
+  assert.deepEqual([keepLength("2027-03-27", "2027-03-29", "2027-03-28"), keepLength("2027-01-05", "2027-01-06", "")], ["2027-03-30", ""]);
   const d = mine({ start: undefined, end: undefined, firstDay: "2027-01-05", lastDay: "2027-01-07" });
   const w = draftOf(d, detail());
   assert.deepEqual(change(d, w, { ...w, last: "2027-01-08" }, "one").order[0].types["appointments:Appointment"], { firstDay: "2027-01-05", lastDay: "2027-01-08" });
@@ -238,7 +239,7 @@ test("a series: left out, ended or cancelled with what was moved", async () => {
   const later = mine({ series: true, occurrence: "2027-01-06T09:00:00Z", start: "2027-01-06T09:00:00Z", end: "2027-01-06T10:00:00Z" });
   const { c, calls, rest } = await setup({
     agendaData: () => ({ calendar: "me", items: [later] }), objects: people,
-    appointmentData: () => detail({ series: true, moved: ["m"] }), skipOccurrence: () => ({}), endSeries: () => ({}), orders: () => ({}),
+    appointmentData: () => detail({ series: true, moved: [{ id: "m", title: "Site meeting", location: null, attendees: ["b"] }] }), skipOccurrence: () => ({}), endSeries: () => ({}), orders: () => ({}),
   });
   for (const key of ["skip", "end-series", "cancel-series"]) {
     press(named(c, "appointments-calendar-edit"));
@@ -251,6 +252,15 @@ test("a series: left out, ended or cancelled with what was moved", async () => {
   assert.deepEqual(last("skipOccurrence"), { id: "a", start: later.occurrence });
   assert.deepEqual(last("endSeries"), { id: "a", from: later.occurrence });
   assert.deepEqual(last("orders").ops.map((o) => o.id), ["a", "m"]);
+  // while one form is open, another one does not open silently
+  press(named(c, "appointments-calendar-edit"));
+  await rest();
+  press(named(c, "appointments-calendar-settings"));
+  await rest();
+  assert.match(words(c), /calendar-one-form/);
+  assert.ok(field(c, "title"));
+  press(named(c, "appointments-calendar-discard"));
+  assert.doesNotMatch(words(c), /calendar-one-form/);
 });
 
 test("the settings share the calendar, take it back and open one for a group", async () => {
@@ -275,4 +285,40 @@ test("the settings share the calendar, take it back and open one for a group", a
   await rest();
   assert.deepEqual(calls.find(([n]) => n === "openCalendarFor")[1], { owner: "g" });
   assert.match(words(c), /groups-none/);
+});
+
+test("a change of the whole series reaches the occurrences moved on their own", () => {
+  const i = mine({ series: true }), was = draftOf(i, detail({ series: true }));
+  const apart = [{ id: "m", title: "Site meeting", location: null, attendees: ["b"] }, { id: "n", title: "Own title", location: null, attendees: ["c"] }];
+  const { order } = change(i, was, { ...was, title: "New", attendees: ["c"] }, "all", apart);
+  assert.deepEqual(order.map((o) => [o.op, o.id ?? o.from]), [["update", "a"], ["unlink", "a"], ["link", "a"], ["update", "m"], ["unlink", "m"], ["link", "m"]]);
+});
+
+test("closing while it saves changes nothing, and closed settings stay closed", async () => {
+  let release;
+  const slow = () => new Promise((r) => (release = () => r({})));
+  const { c, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [] }), objects: people, schedule: slow, shareCalendar: slow,
+    settingsData: () => ({ calendar: "me", sharedWith: [], groupsWithout: null }),
+  });
+  press(named(c, "appointments-calendar-new"));
+  await rest();
+  enter(c, "title", { value: "Talk" }, "input");
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  press(named(c, "appointments-calendar-discard"));
+  assert.ok(field(c, "title"));
+  release();
+  await rest();
+  assert.equal(field(c, "title"), undefined);
+  press(named(c, "appointments-calendar-settings"));
+  await rest();
+  press(named(c, "appointments-calendar-share"));
+  await rest();
+  release();
+  await rest();
+  assert.ok(named(c, "appointments-calendar-close"));
+  press(named(c, "appointments-calendar-close"));
+  await rest();
+  assert.equal(named(c, "appointments-calendar-close"), undefined);
 });

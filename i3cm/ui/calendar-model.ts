@@ -178,7 +178,7 @@ export interface Detail {
   attendees: Attendee[];
   throughGroups: Attendee[];
   guests: { name: string; reply: Reply | null }[];
-  moved: string[];
+  moved: { id: string; title: string; location: string | null; attendees: string[] }[];
   start?: string;
   firstDay?: string;
 }
@@ -205,26 +205,49 @@ const APPOINTMENT = "appointments:Appointment";
 
 /** What to send for a changed draft: an operation, or an order. `null` when nothing changed,
  *  `undefined` when the draft is incomplete. Only what changed is written: a time written again
- *  would ask everyone to answer anew. */
-export function change(i: Item, was: Draft, d: Draft, scope: Scope): { op: string; params: object } | { order: object[] } | null | undefined {
+ *  would ask everyone to answer anew. What changes in a whole series changes in the occurrences
+ *  `apart` that were moved on their own as well, unless they had a title or place of their own. */
+export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detail["moved"] = []): { op: string; params: object } | { order: object[] } | null | undefined {
   const title = d.title.trim(), location = d.location.trim();
   if (!title) return undefined;
   const end = (x: Draft) => x.last || x.day;
-  const moved = d.day !== was.day || end(d) !== end(was) || (!d.allDay && (d.from !== was.from || d.until !== was.until));
+  const starts = d.day !== was.day || (!d.allDay && d.from !== was.from);
+  const ends = end(d) !== end(was) || (!d.allDay && d.until !== was.until);
+  const moved = starts || ends;
   const texts = { ...(title !== was.title ? { title } : {}), ...(location !== was.location ? { location } : {}) };
   const same = i.firstDay ? { firstDay: i.firstDay, lastDay: i.lastDay } : { start: i.start, end: i.end };
-  const time = moved ? periodOf(d) : same;
+  const p = moved ? periodOf(d) : null;
+  // a side nobody touched stays exactly as it is, also in the hour that summer time repeats
+  const side = p && "start" in p
+    ? { ...(starts ? { start: p.start } : {}), ...(ends ? { end: p.end } : {}) }
+    : p;
+  const time = moved ? p && { ...same, ...side } : same;
   if (i.series && scope === "one") {
     if (!time) return undefined;
     return moved || Object.keys(texts).length ? { op: "changeOccurrence", params: { id: i.id, originalStart: i.occurrence, ...texts, ...time } } : null;
   }
   // the time of a whole series stays: its form shows the time of one occurrence
   if (!i.series && !time) return undefined;
-  const values = { ...texts, ...("location" in texts && !location ? { location: null } : {}), ...(!i.series && moved ? time : {}) };
+  const values = { ...texts, ...("location" in texts && !location ? { location: null } : {}), ...(!i.series && side ? side : {}) };
   const order: object[] = Object.keys(values).length ? [{ op: "update", id: i.id, types: { [APPOINTMENT]: values } }] : [];
   for (const c of was.attendees) if (!d.attendees.includes(c)) order.push({ op: "unlink", id: i.id, end: "attendees", target: c });
   for (const c of d.attendees) if (!was.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: i.id, to: c });
+  for (const m of order.length && i.series ? apart : []) {
+    const own: Record<string, string | null> = {};
+    if ("title" in values && m.title === was.title) own.title = title;
+    if ("location" in values && (m.location ?? "") === was.location) own.location = location || null;
+    if (Object.keys(own).length) order.push({ op: "update", id: m.id, types: { [APPOINTMENT]: own } });
+    for (const c of was.attendees) if (!d.attendees.includes(c) && m.attendees.includes(c)) order.push({ op: "unlink", id: m.id, end: "attendees", target: c });
+    for (const c of d.attendees) if (!was.attendees.includes(c) && !m.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: m.id, to: c });
+  }
   return order.length ? { order } : null;
+}
+
+/** The day `last` moved as far as the first day moved, so that an appointment keeps its length. */
+export function keepLength(from: string, to: string, last: string): string {
+  if (!from || !to || !last) return last;
+  const at = (x: string) => new Date(`${x}T12:00:00`);
+  return dayKey(plus(at(last), Math.round((at(to).getTime() - at(from).getTime()) / 86400000)));
 }
 
 /** Cancels appointments: they stay visible as cancelled. */

@@ -23,9 +23,10 @@ export class CalendarElement extends I3cmElement {
   anchor: Date = new Date();
   private own: string | null = null;
   private seq = 0;
-  private formOpen = false;
-  /** The appointment whose form is open, empty for the others. */
-  private cameFrom = "";
+  /** The form that is open: `add`, `settings` or the id of an appointment. */
+  private formOpen: string | null = null;
+  /** Counts the forms, so that one closed meanwhile neither closes nor redraws the next. */
+  private formNo = 0;
   private working = false;
   private bar: HTMLElement | null = null;
   private heading!: HTMLElement;
@@ -53,7 +54,7 @@ export class CalendarElement extends I3cmElement {
       week: button(this.t("appointments-calendar-week"), go(() => (this.view = "week"))),
       month: button(this.t("appointments-calendar-month"), go(() => (this.view = "month"))),
       add: this.button(this.t("appointments-calendar-new"), () => void this.act(() => this.begin()), true),
-      settings: button(this.t("appointments-calendar-settings"), () => void this.act(() => this.open(() => this.settings(), ""))),
+      settings: button(this.t("appointments-calendar-settings"), () => void this.act(() => this.open("settings", (desk) => this.settings(desk)))),
     };
     this.heading = el("strong", { class: "appt-title", "aria-live": "polite" });
     const { back, on, week, month, add, settings } = this.controls;
@@ -192,57 +193,71 @@ export class CalendarElement extends I3cmElement {
     return el("div", { class: `appt-entry appt-is-${state}`, "data-id": i.id }, link, ...where, ...answers, ...change);
   }
 
-  /** Opens a form. Only one is open at a time: with one open it goes there, so that nothing typed gets lost. */
-  private async open(make: () => Promise<HTMLElement>, from: string): Promise<void> {
-    if (!this.formOpen) {
-      const form = await make();
-      this.formOpen = true;
-      this.cameFrom = from;
+  /** Opens a form. Only one is open at a time: with another one open it says so and goes there, so
+   *  that nothing typed gets lost. */
+  private async open(which: string, make: (desk: Desk) => Promise<HTMLElement>): Promise<void> {
+    if (this.formOpen === null) {
+      const form = await make(this.desk(++this.formNo));
+      this.formOpen = which;
       this.formBox.replaceChildren(form);
+    } else if (this.formOpen !== which) {
+      this.notes.replaceChildren(el("p", { class: "appt-hint" }, this.t("appointments-calendar-one-form")));
     }
-    (this.formBox.querySelector<HTMLElement>("input") ?? this.formBox.querySelector<HTMLElement>("fluent-button"))?.focus?.();
+    // the settings begin with taking back a share: there the form itself gets the focus
+    const first = this.formOpen === "settings" ? null : this.formBox.querySelector<HTMLElement>("[data-field]");
+    (first ?? this.formBox.querySelector<HTMLElement>(".appt-form"))?.focus?.();
   }
 
   private begin(): Promise<void> {
-    return this.open(async () => {
+    return this.open("add", async (desk) => {
       const { calendars, truncated } = await directory(this.api, this.own);
       const today = dayKey(new Date()), { days } = range(this.view, this.anchor);
       const draft: Draft = { title: "", day: days.includes(today) ? today : days[0], last: "", from: "10:00", until: "11:00", allDay: false, location: "", repeat: "", attendees: [] };
-      return appointmentForm(this.desk(), draft, calendars, truncated);
-    }, "");
-  }
-
-  private edit(i: Item): Promise<void> {
-    return this.open(async () => {
-      const [detail, { calendars, truncated }] = await Promise.all([
-        op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
-      return appointmentForm(this.desk(), draftOf(i, detail), calendars, truncated, { item: i, detail });
-    }, i.id);
-  }
-
-  private async settings(): Promise<HTMLElement> {
-    const [s, { calendars, truncated }] = await Promise.all([op<Settings>(this.api, "settingsData", {}), directory(this.api, this.own)]);
-    return settingsForm(this.desk(), s, calendars, truncated, async () => {
-      await this.act(async () => this.formBox.replaceChildren(await this.settings()));
-      this.formBox.querySelector<HTMLElement>("fluent-button")?.focus?.();
+      return appointmentForm(desk, draft, calendars, truncated);
     });
   }
 
-  private desk(): Desk {
+  private edit(i: Item): Promise<void> {
+    return this.open(i.id, async (desk) => {
+      const [detail, { calendars, truncated }] = await Promise.all([
+        op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
+      return appointmentForm(desk, draftOf(i, detail), calendars, truncated, { item: i, detail });
+    });
+  }
+
+  private async settings(desk: Desk): Promise<HTMLElement> {
+    const mine = this.formNo;
+    const [s, { calendars, truncated }] = await Promise.all([op<Settings>(this.api, "settingsData", {}), directory(this.api, this.own)]);
+    return settingsForm(desk, s, calendars, truncated, async () => {
+      const open = () => this.formOpen === "settings" && this.formNo === mine;
+      if (!open()) return;
+      await this.act(async () => {
+        const form = await this.settings(desk);
+        if (open()) this.formBox.replaceChildren(form);
+      });
+      if (open()) this.formBox.querySelector<HTMLElement>(".appt-form")?.focus?.();
+    });
+  }
+
+  private desk(no: number): Desk {
     return {
       api: this.api, t: (k) => this.t(k),
       button: (...a) => this.button(...a),
       write: (what) => this.write(what),
       show: (day) => (this.anchor = new Date(`${day}T12:00:00`)),
-      end: () => this.end(),
+      // while it writes nothing closes: a form gone would look as if nothing had been written
+      end: () => { if (this.formNo === no && this.formOpen !== null && !this.working) this.end(); },
     };
   }
 
   /** Closes the form; the focus goes back to where it was opened. */
   private end(): void {
-    this.formOpen = false;
+    const from = this.formOpen;
+    this.formOpen = null;
     this.formBox.replaceChildren();
-    const back = this.cameFrom ? this.body.querySelector<HTMLElement>(`[data-id="${this.cameFrom}"] a`) : null;
-    (back ?? (this.controls.add as { focus?: () => void })).focus?.();
+    this.notes.replaceChildren();
+    const back = from === "settings" ? this.controls.settings
+      : from === "add" ? this.controls.add : this.body.querySelector<HTMLElement>(`[data-id="${from}"] a`) ?? this.controls.add;
+    (back as { focus?: () => void }).focus?.();
   }
 }

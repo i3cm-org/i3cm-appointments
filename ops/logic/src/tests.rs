@@ -1279,6 +1279,11 @@ fn whoever_moves_an_appointment_asks_who_is_busy_apart_from_it() {
     // an invited person would learn from the difference who else takes part
     assert_eq!(error_of(ask("ben", &carla)), "appointments.not_organizer");
     assert_eq!(error_of(ask("carla", &ben)), "object.not_found");
+    let odd = json!({ "calendars": [ben], "from": FROM, "to": TO, "except": [id] });
+    assert_eq!(
+        error_of(k.call("busyData", odd)),
+        "appointments.missing_param"
+    );
 }
 
 #[test]
@@ -1332,7 +1337,10 @@ fn a_series_names_its_moved_occurrences_that_stand() {
     let id = meet(&k, &[&ben], json!({ "recurrence": "FREQ=DAILY;COUNT=5" }));
     let moved = k.call("changeOccurrence", json!({ "id": id, "originalStart": "2027-01-07T09:00:00Z", "start": "2027-01-07T13:00:00Z", "end": "2027-01-07T14:00:00Z" })).unwrap()["id"].clone();
     let of = || k.call("appointmentData", json!({ "id": id })).unwrap()["moved"].clone();
-    assert_eq!(of(), json!([moved]));
+    assert_eq!(
+        of(),
+        json!([{ "id": moved, "title": "Site meeting", "location": null, "attendees": [ben] }])
+    );
     k.direct(json!([{ "op": "update", "id": moved, "types": { APPOINTMENT: { "status": "cancelled" } } }]))
         .unwrap();
     assert_eq!(of(), json!([]));

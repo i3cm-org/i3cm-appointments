@@ -29,7 +29,8 @@ export const profiles: ProfileDef[] = [
   /** Opens calendars for others. Reads no appointments. */
   { name: "admin", includes: ["appointments:member"], rights: [
     { sign: "+", art: ["create"], types: ["appointments:Calendar"], room: "appointments/directory" },
-    { sign: "+", art: ["read"], types: ["base:Carrier"], room: "root" } ] },
+    // Group: a right on Carrier does not show the name of a group
+    { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group"], room: "root" } ] },
   /** Only for the module's account: keeps calendars with their rooms and assignments, places
    *  invitations and writes answers. */
   { name: "system",
@@ -92,7 +93,7 @@ export const operations: OperationDef[] = [
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
   { name: "appointmentData", dataSource: true },
-  { name: "settingsData", impersonates: ["system"], dataSource: true },
+  { name: "settingsData", impersonates: ["system"], humanOnly: true, dataSource: true },
   { name: "calendarFileData", dataSource: true },
   { name: "onAppointmentStep", impersonates: ["system"], hookOnly: true },
   { name: "guardFields", impersonates: ["system"], hookOnly: true },

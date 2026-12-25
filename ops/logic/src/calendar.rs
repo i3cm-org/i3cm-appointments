@@ -271,9 +271,10 @@ pub fn settings(host: &dyn Host) -> Result<Value, String> {
         let mut without = vec![];
         for g in all(&*sys, "base:Group", "name.exists()", usize::MAX)? {
             let id = g["id"].as_str().unwrap_or_default();
-            // only groups the caller sees; the module's account sees all of them
-            if host.get(id).is_ok() && all_ends(&*sys, id, "calendar")?.is_empty() {
-                without.push(json!({ "id": id, "name": name_of(&g) }));
+            // only groups the caller sees, as the caller sees them; the module's account sees all
+            let Ok(seen) = host.get(id) else { continue };
+            if all_ends(&*sys, id, "calendar")?.is_empty() {
+                without.push(json!({ "id": id, "name": name_of(&seen) }));
             }
         }
         groups = json!(without);

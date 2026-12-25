@@ -1,7 +1,7 @@
 // The forms of the calendar page: a new appointment, an existing one, and the settings.
 
 import { el } from "@i3cm/ui";
-import { busyDuring, cancelling, change, exists, isFirst, op, order, request, type CalendarName, type Detail, type Draft, type Fetch, type Item, type Reply, type Scope, type Settings } from "./calendar-model.ts";
+import { busyDuring, cancelling, change, exists, isFirst, keepLength, op, order, request, type CalendarName, type Detail, type Draft, type Fetch, type Item, type Reply, type Scope, type Settings } from "./calendar-model.ts";
 
 /** What a form needs from the page. */
 export interface Desk {
@@ -99,9 +99,14 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     field("from", { type: "time", value: d.from, onchange: timed((v) => (d.from = v.value)) }),
     field("until", { type: "time", value: d.until, onchange: timed((v) => (d.until = v.value)) }),
   ];
+  const lastInput = el("input", { type: "date", value: d.last, "data-field": "last", onchange: timed((v) => (d.last = v.value)) }) as HTMLInputElement;
   const time = el("div", { class: "appt-fields" },
-    field("day", { type: "date", value: d.day, onchange: timed((v) => (d.day = v.value)) }),
-    field("last", { type: "date", value: d.last, onchange: timed((v) => (d.last = v.value)) }),
+    field("day", { type: "date", value: d.day, onchange: timed((v) => {
+      d.last = keepLength(d.day, v.value, d.last);
+      d.day = v.value;
+      lastInput.value = d.last;
+    }) }),
+    el("label", { class: "appt-field" }, desk.t(text("field-last")), lastInput),
     ...clock,
     ...(item ? [] : [field("allDay", { type: "checkbox", onchange: timed((v) => (d.allDay = v.checked)) })]));
   const replies = new Map((detail?.attendees ?? []).filter((a) => !a.group).map((a) => [a.calendar, a.reply] as const));
@@ -109,7 +114,12 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     people(desk, calendars, d.attendees, (ids) => { d.attendees = ids; void check(); }, replies));
   const others = [...(detail?.throughGroups ?? []), ...(detail?.guests ?? [])]
     .map((x) => `${x.name ?? desk.t(text("unnamed"))} (${desk.t(text(`state-${x.reply ?? "outstanding"}`))})`).join(", ");
-  const adapt = () => { visible(time, !series || scope === "one"); visible(invited, !series || scope === "all"); };
+  const anew = el("p", { class: "appt-wide appt-hint" }, desk.t(text("anew")));
+  const adapt = () => {
+    visible(time, !series || scope === "one");
+    visible(anew, series && scope === "one");
+    visible(invited, !series || scope === "all");
+  };
   adapt();
 
   const save = async () => {
@@ -117,7 +127,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     const done = await desk.write(async () => {
       const incomplete = () => new Error(desk.t(text(exists(now) ? "incomplete" : "no-such-time")));
       if (item) {
-        const c = change(item, was, now, scope);
+        const c = change(item, was, now, scope, detail?.moved);
         if (c === undefined) throw incomplete();
         if (c && "op" in c) await op(desk.api, c.op, c.params);
         else if (c) await order(desk.api, c.order);
@@ -143,16 +153,18 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     if (series) {
       offer("skip", () => op(desk.api, "skipOccurrence", { id: item.id, start: item.occurrence }));
       if (!isFirst(item, detail)) offer("end-series", () => op(desk.api, "endSeries", { id: item.id, from: item.occurrence }));
-      offer("cancel-series", () => order(desk.api, cancelling([item.id, ...detail.moved])));
+      offer("cancel-series", () => order(desk.api, cancelling([item.id, ...detail.moved.map((m) => m.id)])));
     } else offer("cancel", () => order(desk.api, cancelling([item.id])));
     box.replaceChildren(...actions);
   }
 
-  return el("div", { class: "appt-form", role: "group", "aria-label": item ? `${desk.t(text("edit"))}: ${d.title}` : desk.t(text("new")) },
+  // what else keeps them busy at this time shows from the start
+  if (item) void check();
+  return el("div", { class: "appt-form", role: "group", tabindex: "-1", "aria-label": item ? `${desk.t(text("edit"))}: ${d.title}` : desk.t(text("new")) },
     ...(series ? [select("scope", ["one", "all"], (v) => { scope = v as Scope; adapt(); void check(); })] : []),
     field("title", { type: "text", value: d.title || undefined, oninput: on((v) => (d.title = v.value)) }),
     field("location", { type: "text", value: d.location || undefined, oninput: on((v) => (d.location = v.value)) }),
-    time,
+    time, anew,
     ...(item ? [] : [select("repeat", ["", "DAILY", "WEEKLY", "MONTHLY"], (v) => (d.repeat = v as Draft["repeat"]))]),
     invited,
     ...(truncated ? [el("p", { class: "appt-hint" }, desk.t(text("truncated")))] : []),
@@ -185,6 +197,6 @@ export function settingsForm(desk: Desk, s: Settings, list: CalendarName[], trun
     el("div", { class: "appt-wide" }),
     ...(groups.length ? pick("open-group", groups, (id) => void run("openCalendarFor", { owner: id })) : [el("p", { class: "appt-wide" }, desk.t(text("groups-none")))]),
   ];
-  return el("div", { class: "appt-form", role: "group", "aria-label": desk.t(text("settings")) },
+  return el("div", { class: "appt-form", role: "group", tabindex: "-1", "aria-label": desk.t(text("settings")) },
     ...sharing, ...opening, el("div", { class: "appt-actions" }, desk.button(desk.t(text("close")), () => desk.end())));
 }

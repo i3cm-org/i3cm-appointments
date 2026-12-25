@@ -76,7 +76,10 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     // whoever moves an appointment asks who is busy apart from it; only its organizer may, since the
     // difference tells who takes part
-    let except = params["except"].as_str();
+    let except = match &params["except"] {
+        Value::Null => None,
+        _ => Some(param(params, "except")?),
+    };
     if let Some(id) = except {
         host.get(id)?;
         may_change(host, id)?;
@@ -251,13 +254,17 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
             guests.push(json!({ "name": text(g, "name"), "reply": reply }));
         }
     }
-    // the occurrences moved on their own that still stand: cancelling the series means them as well
+    // the occurrences moved on their own that still stand: what is done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let Ok(v) = host.get(&x) else { continue };
-        let stands = attrs(&v, APPOINTMENT).is_some_and(|m| text(m, "status") != Some("cancelled"));
-        if stands && first(&v, "organizer") == first(&view, "organizer") {
-            moved.push(x);
+        let Some(m) = attrs(&v, APPOINTMENT) else {
+            continue;
+        };
+        if text(m, "status") != Some("cancelled")
+            && first(&v, "organizer") == first(&view, "organizer")
+        {
+            moved.push(json!({ "id": x, "title": text(m, "title"), "location": text(m, "location"), "attendees": end(host, &v, "attendees")? }));
         }
     }
     let mut out = json!({
