@@ -20,8 +20,8 @@ fn window(host: &dyn Host, params: &Value) -> Result<Window, String> {
     Window::read(params, zone, MAX_DAYS)
 }
 
-/// The appointments that may take place in the window; series are all in and computed later.
-fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
+/// The filter for what may take place in the window; series are all in and computed later.
+pub fn in_window(w: &Window, cancelled: bool) -> String {
     let when = format!(
         "((recurrence.exists() and (seriesEnd.empty() or seriesEnd > '{from}')) or (start < '{}' and end > '{from}') or (firstDay <= '{}' and lastDay >= '{}'))",
         stamp(w.to),
@@ -29,33 +29,59 @@ fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>
         w.first,
         from = stamp(w.from)
     );
-    let wh = if cancelled {
+    if cancelled {
         when
     } else {
         format!("status != 'cancelled' and {when}")
-    };
-    all(host, APPOINTMENT, &wh, MAX_APPOINTMENTS)
+    }
+}
+
+fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
+    all(
+        host,
+        APPOINTMENT,
+        &in_window(w, cancelled),
+        MAX_APPOINTMENTS,
+    )
+}
+
+/// A valid answer, and the attendee calendar it came through.
+pub struct Given {
+    pub reply: String,
+    pub via: String,
 }
 
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
 /// invitation that still stands.
+pub fn given(
+    host: &dyn Host,
+    view: &Value,
+    a: &Map<String, Value>,
+    attendees: &[String],
+) -> Result<HashMap<String, Given>, String> {
+    let mut out = HashMap::new();
+    for x in end(host, view, "answers")? {
+        let x = host.get(&x)?;
+        if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
+            && revision(v) == revision(a)
+            && let Some(via) = text(v, "via").filter(|v| attendees.iter().any(|c| c == v))
+        {
+            let reply = text(v, "reply").unwrap_or_default().to_string();
+            let via = via.to_string();
+            out.insert(c, Given { reply, via });
+        }
+    }
+    Ok(out)
+}
+
 fn answers(
     host: &dyn Host,
     view: &Value,
     a: &Map<String, Value>,
     attendees: &[String],
 ) -> Result<HashMap<String, String>, String> {
-    let mut out = HashMap::new();
-    for x in end(host, view, "answers")? {
-        let x = host.get(&x)?;
-        if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
-            && revision(v) == revision(a)
-            && text(v, "via").is_some_and(|v| attendees.iter().any(|c| c == v))
-        {
-            out.insert(c, text(v, "reply").unwrap_or_default().to_string());
-        }
-    }
-    Ok(out)
+    let given = given(host, view, a, attendees)?;
+    Ok(given.into_iter().map(|(c, g)| (c, g.reply)).collect())
 }
 
 /// When calendars are busy. The caller must read the calendars; the times come from the module's

@@ -6,6 +6,8 @@ import { busyDuring, cancelling, change, exists, guestOf, isFirst, keepLength, o
 /** What a form needs from the page. */
 export interface Desk {
   api: Fetch;
+  /** The language of the page. */
+  lang: string;
   t: (key: string) => string;
   button(label: string, onclick: () => void, primary?: boolean, name?: string): HTMLElement;
   /** Writes, draws anew and resolves to whether it worked; errors are shown. */
@@ -226,7 +228,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     status, box);
 }
 
-/** The settings: whom the calendar is shared with, and calendars for groups. `again` draws them anew. */
+/** The settings: when to be reminded, whom the calendar is shared with, and calendars for groups. `again` draws them anew. */
 export function settingsForm(desk: Desk, s: Settings, list: CalendarName[], truncated: boolean, again: () => Promise<void>): HTMLElement {
   const run = async (name: string, params: object) => { if (await desk.write(() => op(desk.api, name, params))) await again(); };
   /** A choice with a button; nothing without anything to choose. */
@@ -246,11 +248,23 @@ export function settingsForm(desk: Desk, s: Settings, list: CalendarName[], trun
     ...pick("share", list.filter((c) => !s.sharedWith.some((x) => x.calendar === c.id)), (id) => void run("shareCalendar", { with: id })),
     ...(truncated ? [el("p", { class: "appt-hint" }, desk.t(text("truncated")))] : []),
   ];
+  const { minutes, ready, address, problem } = s.reminder;
+  const leads = [15, 30, 60, 120, 1440, 2880];
+  const own = minutes !== null && !leads.includes(minutes) ? [el("option", { value: String(minutes), selected: true }, `${desk.t(text("remind-own"))} ${minutes}`)] : [];
+  const why = !ready ? "remind-off" : !address ? "remind-no-address" : problem !== null ? "remind-problem" : null;
+  const reminding = s.calendar === null ? [] : [
+    el("label", { class: "appt-field" }, desk.t(text("field-remind")),
+      el("select", { "data-field": "remind", onchange: on((v) => void run("setReminder", v.value ? { minutes: Number(v.value), language: desk.lang } : {})) },
+        el("option", { value: "" }, desk.t(text("remind-none"))), ...own,
+        ...leads.map((m) => el("option", { value: String(m), selected: m === minutes }, desk.t(text(`remind-${m}`)))))),
+    el("p", { class: "appt-wide appt-hint" }, desk.t(text("remind-hint"))),
+    ...(minutes !== null && why ? [el("p", { class: "appt-wide", role: "status" }, desk.t(text(why)))] : []),
+  ];
   const groups = (s.groupsWithout ?? []).map((g) => ({ id: g.id, name: named(g) }));
   const opening = s.groupsWithout === null ? [] : [
     el("div", { class: "appt-wide" }),
     ...(groups.length ? pick("open-group", groups, (id) => void run("openCalendarFor", { owner: id })) : [el("p", { class: "appt-wide" }, desk.t(text("groups-none")))]),
   ];
   return el("div", { class: "appt-form", role: "group", tabindex: "-1", "aria-label": desk.t(text("settings")) },
-    ...sharing, ...opening, el("div", { class: "appt-actions" }, desk.button(desk.t(text("close")), () => desk.end())));
+    ...reminding, ...sharing, ...opening, el("div", { class: "appt-actions" }, desk.button(desk.t(text("close")), () => desk.end())));
 }

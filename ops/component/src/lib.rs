@@ -54,6 +54,10 @@ impl Host for Kernel<'_> {
         self.conn().may(id, art, None)
     }
 
+    fn foreign(&self, op: &str, params: &Value) -> Result<Value, String> {
+        parse(self.conn().call(op, &params.to_string()))
+    }
+
     fn me(&self) -> String {
         self.conn().me()
     }

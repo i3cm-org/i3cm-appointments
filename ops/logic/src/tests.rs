@@ -32,6 +32,13 @@ struct World {
     next: usize,
     /// (id, kind, who) since the last check.
     log: Vec<(String, &'static str, String)>,
+    /// Seconds passed since the start, and how many each page of appointments takes.
+    clock: i64,
+    slow: i64,
+    /// Entries on a page, 500 if 0; ids then spread like those of the kernel.
+    page: usize,
+    /// Mails handed to the module `mail`.
+    mails: Vec<Value>,
     /// Objects deleted since the last check.
     gone: BTreeMap<String, Obj>,
 }
@@ -51,6 +58,8 @@ fn opposite(reference: &str) -> &'static str {
         "appointments:Answer.appointment" => "answers",
         "appointments:Answer.calendar" => "givenAnswers",
         "appointments:Guest.visit" => "guests",
+        "appointments:Reminder.calendar" => "reminder",
+        "base:GroupMembership.member" => "groupMemberships",
         "base:Assignment.holder" => "assignments",
         _ => "other",
     }
@@ -75,6 +84,15 @@ impl K {
             };
             w.objects.insert(id.into(), o);
         }
+        let member = Obj {
+            types: [("base:GroupMembership".to_string(), Map::new())].into(),
+            links: vec![
+                ("base:GroupMembership.member".into(), "carla".into()),
+                ("base:GroupMembership.group".into(), "club".into()),
+            ],
+            ..Default::default()
+        };
+        w.objects.insert("member".into(), member);
         K {
             w: Rc::new(RefCell::new(w)),
             me: "anna".into(),
@@ -309,7 +327,14 @@ impl Host for K {
             .into_iter()
             .filter(|v| v["id"].as_str().unwrap() > after)
             .collect();
-        Ok(json!({ "items": items, "next": null }))
+        let mut w = self.w.borrow_mut();
+        if t == APPOINTMENT {
+            w.clock += w.slow;
+        }
+        let page = if w.page > 0 { w.page } else { 500 };
+        let next = (items.len() > page).then(|| items[page - 1]["id"].clone());
+        let items = &items[..items.len().min(page)];
+        Ok(json!({ "items": items, "next": next }))
     }
 
     fn ends(&self, id: &str, end: &str, offset: u32, _: u32) -> Result<Vec<String>, String> {
@@ -350,7 +375,10 @@ impl Host for K {
             let (id, kind) = match op["op"].as_str().unwrap() {
                 "create" => {
                     w.next += 1;
-                    let id = format!("o{:03}", w.next);
+                    let mut id = format!("o{:03}", w.next);
+                    if w.page > 0 {
+                        id = format!("{:08x}-{id}", (w.next as u32).wrapping_mul(0x4F1B_BCDD));
+                    }
                     let types = op["types"]
                         .as_object()
                         .unwrap()
@@ -422,6 +450,12 @@ impl Host for K {
     }
 
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
+        if art == "read" {
+            return Ok(self.w.borrow().objects.contains_key(id));
+        }
+        if art == "create@mail:SendRight" {
+            return Ok(id == "r-mail");
+        }
         if art.starts_with("create@") {
             return Ok(self.me == "anna");
         }
@@ -440,12 +474,32 @@ impl Host for K {
         }))
     }
 
+    /// The module `mail`: refuses an address without an @, the item only.
+    fn foreign(&self, op: &str, params: &Value) -> Result<Value, String> {
+        assert_eq!(
+            (op, &params["mailbox"]),
+            ("mail:sendRendered", &json!("box"))
+        );
+        let items = params["items"].as_array().unwrap();
+        assert!((1..=50).contains(&items.len()));
+        let one = |i: &Value| {
+            if i["to"][0].as_str().unwrap().contains('@') {
+                self.w.borrow_mut().mails.push(i.clone());
+                json!({ "id": "m" })
+            } else {
+                json!({ "error": { "error_id": "mail.bad_address" } })
+            }
+        };
+        Ok(json!({ "results": items.iter().map(one).collect::<Vec<_>>() }))
+    }
+
     fn me(&self) -> String {
         self.me.clone()
     }
 
     fn now(&self) -> DateTime<Utc> {
-        "2026-12-24T12:00:00Z".parse().unwrap()
+        let start: DateTime<Utc> = "2026-12-24T12:00:00Z".parse().unwrap();
+        start + chrono::Duration::seconds(self.w.borrow().clock)
     }
 
     fn zone(&self) -> Result<String, String> {
@@ -1423,7 +1477,8 @@ fn the_settings_tell_whom_a_calendar_is_shared_with() {
     let of = |who: &str| k.as_(who).call("settingsData", json!({})).unwrap();
     assert_eq!(
         of("anna"),
-        json!({ "calendar": anna, "sharedWith": [], "groupsWithout": [] })
+        json!({ "calendar": anna, "sharedWith": [], "groupsWithout": [],
+            "reminder": { "minutes": null, "problem": null, "ready": false, "address": false } })
     );
     k.call("shareCalendar", json!({ "with": carla })).unwrap();
     assert_eq!(
@@ -1441,7 +1496,8 @@ fn the_settings_tell_whom_a_calendar_is_shared_with() {
     let fresh = K::new();
     assert_eq!(
         fresh.call("settingsData", json!({})).unwrap(),
-        json!({ "calendar": null, "sharedWith": [], "groupsWithout": [{ "id": "club", "name": "Club" }] })
+        json!({ "calendar": null, "sharedWith": [], "groupsWithout": [{ "id": "club", "name": "Club" }],
+            "reminder": { "minutes": null, "problem": null, "ready": false, "address": false } })
     );
 }
 
@@ -1637,4 +1693,352 @@ fn an_occurrence_frozen_before_its_series_stands_in_nobodys_way() {
         .call("endSeries", json!({ "id": runs, "from": "2027-01-07" }))
         .unwrap();
     assert_eq!(r["cancelled"], 0);
+}
+
+// --- reminders; now is 24 December 2026, 12:00 UTC, 13:00 in Berlin
+
+/// Gives accounts an address and sets up the mailbox.
+fn with_mail(k: &K) {
+    let mut w = k.w.borrow_mut();
+    for p in ["anna", "ben", "carla"] {
+        let a = json!({ "login": p, "email": format!("{p}@example.org") });
+        let types = &mut w.objects.get_mut(p).unwrap().types;
+        types.insert("base:Account".into(), a.as_object().unwrap().clone());
+    }
+    let config = json!({ "reminderMailbox": "box" });
+    let of = |t: &str, v: &Value| -> BTreeMap<String, Map<String, Value>> {
+        [(t.to_string(), v.as_object().unwrap().clone())].into()
+    };
+    w.objects.insert(
+        "config".into(),
+        Obj {
+            types: of(CONFIG, &config),
+            ..Default::default()
+        },
+    );
+    w.objects.insert(
+        "box".into(),
+        Obj {
+            types: of(
+                "mail:Mailbox",
+                &json!({ "account": "reminders@example.org", "smtpServer": "smtp.example.org:465" }),
+            ),
+            links: vec![("mail:Mailbox.room".into(), "r-mail".into())],
+            ..Default::default()
+        },
+    );
+}
+
+fn remind(k: &K, who: &str, minutes: i64) {
+    let p = json!({ "minutes": minutes, "language": "de-DE" });
+    k.as_(who).call("setReminder", p).unwrap();
+}
+
+/// Runs the schedule: (what it answers, [recipient, subject] of each mail).
+fn run_due(k: &K) -> (Value, Vec<(String, String)>) {
+    let out = k.as_(SYSTEM).call("remindDue", json!({})).unwrap();
+    let mails = std::mem::take(&mut k.w.borrow_mut().mails);
+    let s = |v: &Value| v.as_str().unwrap().to_string();
+    let mails = mails
+        .iter()
+        .map(|m| (s(&m["to"][0]), s(&m["subject"])))
+        .collect();
+    (out, mails)
+}
+
+fn from_to(start: &str, end: &str) -> Value {
+    json!({ "start": format!("2026-12-24T{start}:00Z"), "end": format!("2026-12-24T{end}:00Z") })
+}
+
+#[test]
+fn whoever_takes_part_is_reminded_once() {
+    let (k, [_, ben, _, club]) = office();
+    with_mail(&k);
+    for p in ["anna", "ben", "carla"] {
+        remind(&k, p, 30);
+    }
+    let id = meet(&k, &[&ben, &club], from_to("12:34", "13:00"));
+    meet(&k, &[], from_to("12:35", "13:00"));
+    meet(&k, &[], from_to("11:00", "13:00"));
+    // carla is invited through the club only and has not said anything
+    let (out, mails) = run_due(&k);
+    assert_eq!(out, json!({ "sent": 2, "failed": 0, "more": false }));
+    let subject = "Erinnerung: Site meeting, Do 24.12.2026, 13:34".to_string();
+    assert_eq!(
+        mails,
+        [
+            ("anna@example.org".to_string(), subject.clone()),
+            ("ben@example.org".to_string(), subject.clone())
+        ]
+    );
+    assert_eq!(run_due(&k).0["sent"], 0);
+    let answer = |who: &str, reply: &str| {
+        k.as_(who)
+            .call("respond", json!({ "id": id, "reply": reply }))
+            .unwrap();
+    };
+    answer("carla", "accepted");
+    assert_eq!(run_due(&k).1, [("carla@example.org".to_string(), subject)]);
+
+    // an end moved later is no news, a new start is, but not to whoever declined
+    let t = json!({ "end": "2026-12-24T14:00:00Z" });
+    k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: t } }]))
+        .unwrap();
+    assert_eq!(run_due(&k).0["sent"], 0);
+    let t = from_to("12:20", "13:00");
+    k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: t } }]))
+        .unwrap();
+    answer("ben", "declined");
+    let (_, mails) = run_due(&k);
+    assert_eq!(mails.len(), 1);
+    assert!(mails[0].0.starts_with("anna") && mails[0].1.ends_with("13:20"));
+}
+
+#[test]
+fn several_that_are_due_come_in_one_mail() {
+    let (k, _) = office();
+    with_mail(&k);
+    remind(&k, "anna", 2880);
+    let mut a = from_to("14:00", "15:00");
+    a["title"] = json!("Talk\nBcc: x@example.org");
+    a["location"] = json!("Hall");
+    meet(&k, &[], a);
+    let p = json!({ "title": "Fair", "firstDay": "2026-12-26", "lastDay": "2026-12-27" });
+    k.call("schedule", p).unwrap();
+    meet(&k, &[], from_to("16:00", "17:00"));
+    k.as_(SYSTEM).call("remindDue", json!({})).unwrap();
+    let mails = std::mem::take(&mut k.w.borrow_mut().mails);
+    assert_eq!(mails.len(), 1);
+    assert_eq!(mails[0]["subject"], "Erinnerung: 3 Termine");
+    let body = mails[0]["parts"]["text"].as_str().unwrap();
+    assert!(
+        body.starts_with(
+            "Talk Bcc: x@example.org\nDo 24.12.2026, 15:00 – 16:00 (CET)\nOrt: Hall\n\n"
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("Fair\nSa 26.12.2026 – So 27.12.2026\n"),
+        "{body}"
+    );
+}
+
+#[test]
+fn whole_days_count_from_the_morning() {
+    let (k, _) = office();
+    with_mail(&k);
+    // 8:00 in Berlin on the 25th is 19 hours away
+    let p = json!({ "title": "Fair", "firstDay": "2026-12-25", "lastDay": "2026-12-25" });
+    k.call("schedule", p).unwrap();
+    remind(&k, "anna", 18 * 60 + 55);
+    assert_eq!(run_due(&k).0["sent"], 0);
+    remind(&k, "anna", 18 * 60 + 56);
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn a_series_reminds_of_each_occurrence_and_forgets_what_is_over() {
+    let (k, _) = office();
+    with_mail(&k);
+    remind(&k, "anna", 2880);
+    let mut p = from_to("12:30", "13:00");
+    p["recurrence"] = json!("FREQ=DAILY");
+    meet(&k, &[], p);
+    assert_eq!(run_due(&k).1[0].1, "Erinnerung: 2 Termine");
+    let kept = || {
+        let w = k.w.borrow();
+        let r = w.objects.values().find(|o| o.types.contains_key(REMINDER));
+        r.unwrap().types[REMINDER]["sent"].as_array().unwrap().len()
+    };
+    assert_eq!(kept(), 2);
+    let id = |w: &World| {
+        let r = w
+            .objects
+            .iter()
+            .find(|(_, o)| o.types.contains_key(REMINDER));
+        r.unwrap().0.clone()
+    };
+    let r = id(&k.w.borrow());
+    let old = json!(["x 0 2026-12-24T11:00:00Z", "x 0 2026-12-24"]);
+    k.w.borrow_mut()
+        .objects
+        .get_mut(&r)
+        .unwrap()
+        .types
+        .get_mut(REMINDER)
+        .unwrap()
+        .insert("sent".into(), old);
+    run_due(&k);
+    assert_eq!(kept(), 2);
+}
+
+#[test]
+fn an_address_that_is_refused_stops_nobody_else() {
+    let (k, [_, ben, ..]) = office();
+    with_mail(&k);
+    let account = |who: &str, key: &str, v: Value| {
+        let mut w = k.w.borrow_mut();
+        let types = &mut w.objects.get_mut(who).unwrap().types;
+        types.get_mut("base:Account").unwrap().insert(key.into(), v);
+    };
+    account("anna", "email", json!("nowhere"));
+    remind(&k, "anna", 60);
+    remind(&k, "ben", 60);
+    meet(&k, &[&ben], from_to("12:30", "13:00"));
+    let state = || k.call("settingsData", json!({})).unwrap()["reminder"].clone();
+    assert_eq!(
+        run_due(&k).0,
+        json!({ "sent": 1, "failed": 1, "more": false })
+    );
+    assert_eq!(run_due(&k).0["failed"], 0);
+    assert_eq!(
+        state(),
+        json!({ "minutes": 60, "problem": "mail.bad_address", "ready": true, "address": true })
+    );
+    account("anna", "deactivated", json!(true));
+    meet(&k, &[], from_to("12:40", "13:00"));
+    assert_eq!(
+        run_due(&k).0,
+        json!({ "sent": 0, "failed": 0, "more": false })
+    );
+    // back again, with an address that works: what was not told yet is told
+    account("anna", "deactivated", json!(false));
+    account("anna", "email", json!("anna@example.org"));
+    assert_eq!(run_due(&k).0["sent"], 1);
+    assert_eq!(state()["problem"], Value::Null);
+}
+
+#[test]
+fn without_a_mailbox_that_sends_nothing_is_noted() {
+    let (k, _) = office();
+    remind(&k, "anna", 60);
+    meet(&k, &[], from_to("12:30", "13:00"));
+    let problem = || {
+        let (out, mails) = run_due(&k);
+        assert!(mails.is_empty());
+        let shown = k.call("settingsData", json!({})).unwrap()["reminder"]["ready"].clone();
+        assert_eq!(shown, out["problem"].is_null());
+        out["problem"].clone()
+    };
+    assert_eq!(problem(), "off");
+    with_mail(&k);
+    let good = k.w.borrow_mut().objects.remove("box").unwrap();
+    assert_eq!(problem(), "mailbox");
+    let with = |change: &dyn Fn(&mut Obj)| {
+        let mut o = good.clone();
+        change(&mut o);
+        k.w.borrow_mut().objects.insert("box".into(), o);
+        problem()
+    };
+    let set = |o: &mut Obj, key: &str, v: Value| {
+        o.types
+            .get_mut("mail:Mailbox")
+            .unwrap()
+            .insert(key.into(), v);
+    };
+    assert_eq!(with(&|o| o.links[0].1 = "r-other".into()), "right");
+    assert_eq!(with(&|o| set(o, "smtpServer", Value::Null)), "smtp");
+    assert_eq!(with(&|o| set(o, "account", json!("login"))), "sender");
+    assert_eq!(
+        with(&|o| set(o, "sendFrom", json!("Office <a@example.org>"))),
+        "sender"
+    );
+    // nothing was noted, so it is told once the mailbox works
+    k.w.borrow_mut().objects.insert("box".into(), good);
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn whoever_leaves_a_group_hears_no_more_of_its_appointments() {
+    let (k, [.., club]) = office();
+    with_mail(&k);
+    remind(&k, "carla", 60);
+    let mut p = from_to("12:30", "13:00");
+    p["recurrence"] = json!("FREQ=DAILY");
+    let id = meet(&k, &[&club], p);
+    let p = json!({ "id": id, "reply": "tentative" });
+    k.as_("carla").call("respond", p).unwrap();
+    // also through a group within the group
+    let staff = json!({ "name": "Staff" }).as_object().unwrap().clone();
+    let staff = Obj {
+        types: [("base:Group".to_string(), staff)].into(),
+        ..Default::default()
+    };
+    let to = |who: &str, group: &str| Obj {
+        types: [("base:GroupMembership".to_string(), Map::new())].into(),
+        links: vec![
+            ("base:GroupMembership.member".into(), who.into()),
+            ("base:GroupMembership.group".into(), group.into()),
+        ],
+        ..Default::default()
+    };
+    k.w.borrow_mut().objects.remove("member");
+    assert_eq!(run_due(&k).0["sent"], 0);
+    let put = |id: &str, o: Obj| drop(k.w.borrow_mut().objects.insert(id.into(), o));
+    put("staff", staff);
+    put("m1", to("carla", "staff"));
+    assert_eq!(run_due(&k).0["sent"], 0);
+    put("m2", to("staff", "club"));
+    put("m3", to("club", "staff"));
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn only_the_schedule_sends_and_long_texts_are_cut() {
+    let (k, _) = office();
+    with_mail(&k);
+    remind(&k, "anna", 60);
+    let mut p = from_to("12:30", "13:00");
+    p["title"] = json!("ü".repeat(100_000));
+    p["location"] = json!("x".repeat(100_000));
+    meet(&k, &[], p);
+    let r = k.call("remindDue", json!({}));
+    assert_eq!(error_of(r), "appointments.module_only");
+    k.as_(SYSTEM).call("remindDue", json!({})).unwrap();
+    let mails = std::mem::take(&mut k.w.borrow_mut().mails);
+    assert!(mails[0].to_string().len() < 2000);
+    assert!(mails[0]["subject"].as_str().unwrap().contains("ü…, Do"));
+}
+
+#[test]
+fn a_reminder_is_set_changed_and_ended() {
+    let (k, _) = office();
+    for bad in [json!(4), json!(10081), json!("15"), json!(1.5)] {
+        let r = k.call("setReminder", json!({ "minutes": bad }));
+        assert_eq!(error_of(r), "appointments.bad_minutes");
+    }
+    let minutes = || k.call("settingsData", json!({})).unwrap()["reminder"]["minutes"].clone();
+    remind(&k, "anna", 15);
+    remind(&k, "anna", 60);
+    assert_eq!(minutes(), 60);
+    k.call("setReminder", json!({})).unwrap();
+    k.call("setReminder", json!({})).unwrap();
+    assert_eq!(minutes(), Value::Null);
+}
+
+#[test]
+fn runs_that_end_early_reach_everyone_together() {
+    let (k, _) = office();
+    with_mail(&k);
+    k.w.borrow_mut().page = 1;
+    remind(&k, "anna", 600);
+    for _ in 0..12 {
+        meet(&k, &[], from_to("20:00", "21:00"));
+    }
+    k.w.borrow_mut().slow = 1;
+    let told = || {
+        let w = k.w.borrow();
+        let r = w.objects.values().find(|o| o.types.contains_key(REMINDER));
+        let sent = r.unwrap().types[REMINDER].get("sent");
+        sent.map_or(0, |s| s.as_array().unwrap().len())
+    };
+    // a run reads three of twelve
+    let mut last = 0;
+    for minute in 0..10 {
+        k.w.borrow_mut().clock = minute * 60;
+        assert_eq!(run_due(&k).0["more"], true);
+        assert!(told() - last <= 3);
+        last = told();
+    }
+    assert_eq!(last, 12);
 }

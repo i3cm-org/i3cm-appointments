@@ -43,6 +43,8 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "appointments/calendars" },
     // delete: the kernel lets an account assign only rights it holds itself (profile organizer)
     { sign: "+", art: ["read", "write", "create", "delete", "place", "remove"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
+    { sign: "+", art: ["read", "write", "create", "delete"], types: ["appointments:Reminder"], room: "appointments/calendars" },
+    { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" },
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
   /** Only for the module's second account: reads to compute busy times, and can grant nothing. */
   { name: "busyReader", rights: [
@@ -51,9 +53,15 @@ export const profiles: ProfileDef[] = [
   { name: "freezer", rights: [
     { sign: "+", art: ["read", "freeze"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
     { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" } ] },
+  /** Only for the module's fourth account: reads what is due and notes what it sent. The right to send
+   *  (`mail:sender` at the room of one mailbox) comes from the tenant administrator. */
+  { name: "reminder", rights: [
+    { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer", "appointments:Config", "base:ModuleConfig"], room: "appointments" },
+    { sign: "+", art: ["read", "write"], types: ["appointments:Reminder"], room: "appointments/calendars" },
+    { sign: "+", art: ["read"], types: ["base:Account", "base:Group", "base:GroupMembership"], room: "root" } ] },
 ];
 /** The module's own accounts. The first one runs the placement rule and the checks. */
-export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }, { name: "busy", profiles: ["busyReader"] }, { name: "freezer", profiles: ["freezer"] } ];
+export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }, { name: "busy", profiles: ["busyReader"] }, { name: "freezer", profiles: ["freezer"] }, { name: "reminder", profiles: ["reminder"] } ];
 
 /** Puts an appointment into the invited room of every attendee, and takes it out again. */
 export const placements = [
@@ -76,6 +84,8 @@ export const filters: Record<string, FilterDef> = {
  * - endSeries ends a series at a day: what took place stays, later occurrences moved on their own
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
+ * - setReminder sets how long before an appointment the caller gets a mail; remindDue sends what is
+ *   due through the module `mail`; the schedule runs it.
  * - freezePast freezes appointments long over; the schedule runs it. guardConfig checks the number of days.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
  *   occurrences in a period; appointmentData gives one appointment with its attendees and their
@@ -96,12 +106,14 @@ export const operations: OperationDef[] = [
   { name: "changeOccurrence" },
   { name: "endSeries", impersonates: ["system"], humanOnly: true },
   { name: "respond", impersonates: ["system"], humanOnly: true },
+  { name: "setReminder", impersonates: ["system"], humanOnly: true },
+  { name: "remindDue", impersonates: ["system", "reminder"] },
   { name: "freezePast", impersonates: ["freezer"] },
   { name: "guardConfig", hookOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
   { name: "appointmentData", dataSource: true },
-  { name: "settingsData", impersonates: ["system"], humanOnly: true, dataSource: true },
+  { name: "settingsData", impersonates: ["system", "reminder"], humanOnly: true, dataSource: true },
   { name: "calendarFileData", dataSource: true },
   { name: "onAppointmentStep", impersonates: ["system"], hookOnly: true },
   { name: "guardFields", impersonates: ["system"], hookOnly: true },
@@ -125,4 +137,7 @@ export const hooks: HookDef[] = [
   { type: "appointments:Calendar", phase: "transaction", on: ["create", "update", "attach", "detach", "delete"], op: "checkCalendars" },
 ];
 /** Each run takes a portion; what is left waits for the next one. */
-export const schedules: ScheduleDef[] = [ { op: "freezePast", rrule: "FREQ=HOURLY;BYMINUTE=20" } ];
+export const schedules: ScheduleDef[] = [
+  { op: "freezePast", rrule: "FREQ=HOURLY;BYMINUTE=20" },
+  { op: "remindDue", rrule: "FREQ=MINUTELY" },
+];

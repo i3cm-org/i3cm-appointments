@@ -66,7 +66,11 @@ impl Window {
                 ));
             }
         };
-        Ok(Window {
+        Ok(Window::between(from, to, zone))
+    }
+
+    pub fn between(from: DateTime<Utc>, to: DateTime<Utc>, zone: Tz) -> Window {
+        Window {
             from,
             to,
             first: from.with_timezone(&zone).date_naive(),
@@ -74,7 +78,7 @@ impl Window {
                 .with_timezone(&zone)
                 .date_naive(),
             zone,
-        })
+        }
     }
 
     pub fn meets(&self, s: &Span) -> bool {

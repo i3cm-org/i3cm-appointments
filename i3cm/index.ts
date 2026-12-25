@@ -1,1 +1,1 @@
-export { Calendar, Appointment, Answer, Guest, Config } from "./types/appointments";
+export { Calendar, Appointment, Answer, Guest, Reminder, Config } from "./types/appointments";

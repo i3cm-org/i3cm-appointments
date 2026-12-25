@@ -61,6 +61,8 @@ test("busy times clash only when they overlap", () => {
   assert.deepEqual(of({ firstDay: "2027-01-06", lastDay: "2027-01-06" }), []);
 });
 
+const reminder = { minutes: null, problem: null, ready: true, address: true };
+
 async function setup(ops) {
   const { translator, ApiError } = await import("@i3cm/ui");
   const { CalendarElement } = await import("../../i3cm/ui/calendar.ts");
@@ -267,7 +269,7 @@ test("the settings share the calendar, take it back and open one for a group", a
   let shared = [], groups = [{ id: "g", name: "Club" }];
   const { c, calls, rest } = await setup({
     agendaData: () => ({ calendar: "me", items: [] }), objects: people,
-    settingsData: () => ({ calendar: "me", sharedWith: shared, groupsWithout: groups }),
+    settingsData: () => ({ calendar: "me", sharedWith: shared, groupsWithout: groups, reminder }),
     shareCalendar: (b) => { shared = [{ calendar: b.with, name: "Carla" }]; return {}; },
     unshareCalendar: () => { shared = []; return {}; },
     openCalendarFor: () => { groups = []; return {}; },
@@ -299,7 +301,7 @@ test("closing while it saves changes nothing, and closed settings stay closed", 
   const slow = () => new Promise((r) => (release = () => r({})));
   const { c, rest } = await setup({
     agendaData: () => ({ calendar: "me", items: [] }), objects: people, schedule: slow, shareCalendar: slow,
-    settingsData: () => ({ calendar: "me", sharedWith: [], groupsWithout: null }),
+    settingsData: () => ({ calendar: "me", sharedWith: [], groupsWithout: null, reminder }),
   });
   press(named(c, "appointments-calendar-new"));
   await rest();
@@ -464,4 +466,25 @@ test("what is frozen can only be copied, and the copy is a new appointment", asy
   await rest();
   assert.deepEqual(calls.find(([n]) => n === "schedule")[1], { description: "plans", title: "Site meeting", attendees: ["b"], firstDay: "2031-02-03", lastDay: "2031-02-03" });
   assert.equal(calls.some(([n]) => n === "orders"), false);
+});
+
+test("a reminder is chosen in the settings, and the page says why none goes out", async () => {
+  let state = { ...reminder, ready: false };
+  const { c, calls, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [] }), objects: people, setReminder: (b) => { state = { ...state, minutes: b.minutes ?? null }; return {}; },
+    settingsData: () => ({ calendar: "me", sharedWith: [], groupsWithout: null, reminder: state }),
+  });
+  const says = (k) => walk(c).some((e) => e.localName === "p" && e.textContent === `appointments-calendar-remind-${k}`);
+  press(named(c, "appointments-calendar-settings"));
+  await rest();
+  assert.equal(says("off"), false);
+  enter(c, "remind", { value: "60" }, "change");
+  await rest();
+  assert.equal(calls.find(([n]) => n === "setReminder")[1].minutes, 60);
+  assert.equal(says("off"), true);
+  state = { minutes: 45, ready: true, address: true, problem: "mail.x" };
+  enter(c, "remind", { value: "" }, "change");
+  await rest();
+  assert.deepEqual(calls.filter(([n]) => n === "setReminder")[1][1], {});
+  assert.equal(says("problem"), false);
 });

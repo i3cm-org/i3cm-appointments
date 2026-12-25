@@ -6,7 +6,8 @@
 | `appointments:Appointment` | an appointment or a series |
 | `appointments:Answer` | part of an appointment: what one attendee answered; written by the module only |
 | `appointments:Guest` | part of an appointment: a participant without an account |
-| `appointments:Config` | the configuration of the module in the tenant: `freezeAfterDays` |
+| `appointments:Reminder` | how long before an appointment the owner of a calendar gets a mail (`minutes`, `language`), and what was sent already; written and read by the module only |
+| `appointments:Config` | the configuration of the module in the tenant: `freezeAfterDays`, `reminderMailbox` |
 
 ## Times
 

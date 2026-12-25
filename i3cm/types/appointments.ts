@@ -96,9 +96,29 @@ export class Guest {
   revision?: Int;
 }
 
+/**
+ * How long before an appointment its owner is reminded by mail. It lies in the own room of the
+ * calendar, where neither its owner nor whoever the calendar is shared with reads it: the module
+ * writes it (operation `setReminder`) and shows it to its owner (`settingsData`).
+ */
+@ns("appointments")
+@noFreeze
+export class Reminder {
+  calendar!: Ref<Calendar, "reminder", "0..1">;
+  minutes!: Int;
+  /** The language of the mails. */
+  language!: Enum<"de" | "en">;
+  /** Occurrences still to come that a mail was sent for: id and start. */
+  sent?: string[];
+  /** Why the last mail could not be made: the error id of the module `mail`. */
+  problem?: string;
+}
+
 /** The module's configuration in the tenant. */
 @ns("appointments")
 export class Config extends ModuleConfig {
   /** Days after its last occurrence when an appointment is frozen: 90 if empty, never if 0, else at least 30. Freezing cannot be undone. */
   freezeAfterDays?: Int;
+  /** The id of the mailbox (`mail:Mailbox`) reminders are sent from; none are sent if empty. */
+  reminderMailbox?: string;
 }

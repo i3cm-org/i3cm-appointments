@@ -59,6 +59,23 @@ its series: the kernel deletes nothing a frozen object points to. An order fails
 asks for each appointment whether it can be frozen (`may`) and leaves out those that are blocked or that
 work of another module holds open.
 
+## Reminders remember what was told
+
+The schedule `remindDue` acts as the account `reminder`, which reads appointments and notes what it sent. The
+right to send comes from the tenant administrator, for one mailbox. What a person was told of is kept as a list
+of occurrences (id and start) at their `Reminder`, not as a point in time: a point in time would miss
+whoever is invited at short notice, and an appointment that moved. Entries of what has begun are dropped.
+
+Mails and notes are written in one order, so a run that fails has sent nothing. Since a refused call would fail
+every later run as well, the module checks the mailbox and its rights beforehand and stops after some seconds,
+long before the kernel would end the order. Reading stops as well: each run starts at another place, so that a
+tenant with very many series is read over several runs.
+
+An answer given through a group stays when the person leaves the group. A mail would tell them what they can no
+longer read, so the run asks whether they still belong to it.
+
+The module calls `mail` by name and does not list it in `requires`: without it everything else works.
+
 ## `concerns` holds ids
 
 What an appointment is about is kept as ids, not as references. A reference keeps its target from being
