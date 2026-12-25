@@ -19,19 +19,20 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 on the request of a person, not of an agent or of other code.
 
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
-nobody else takes part, until it is frozen. References protect their target: a series is deleted after the
-occurrences moved on their own (`object.referenced` until then), and an account or a group that has a calendar
+nobody else takes part, until it is frozen. References protect their target: a series can be deleted only
+together with the occurrences moved on their own, in one order, or after them (`object.referenced` otherwise), and an account or a group that has a calendar
 cannot be deleted; deactivate the account instead.
 
-The kernel's order operation `clone` copies an appointment, a series with its rule, into the own room of its
-organizer's calendar (`ownRoom` of the `appointments:Calendar`); in another calendar's own room it is refused with
-`appointments.not_organizer`. The clone has the same attendees and guests, without any answer. The clone of an
+The kernel's order operation `clone` copies an appointment, a series with its rule. Pass as `room` the own room of
+its organizer's calendar (`ownRoom` of the `appointments:Calendar`). Whoever is invited and clones into their own
+calendar is refused with `appointments.not_organizer`. The clone has the same attendees and guests, without any
+answer; attendees whose calendars the caller cannot read are left out and counted in `omitted.unreadable`. The clone of an
 occurrence moved on its own no longer belongs to the series, and the clone of a frozen appointment is open. The
 clone of a series does not take along the occurrences moved on their own; their starts stay left out (`skipped`).
 The clone of a cancelled appointment is cancelled until `status` is written.
-Calendars and reminders cannot be cloned. A clone refers to its original (`clonedFrom`), which can be deleted only
-once the clone is gone or that link is removed. A task about an appointment (`concerns`) keeps it from being deleted
-in the same way.
+Calendars and reminders cannot be cloned. A clone refers to its original (`clonedFrom`), which cannot be deleted
+while the clone exists, unless the clone is frozen or that link is removed. A task that names an appointment
+(`concerns` of a `tasks:Task`) keeps it from being deleted in the same way.
 
 `freezePast` runs as the schedule of the module, once an hour, a portion each time; the operation cannot
 be called otherwise. It freezes appointments whose last occurrence ended more than `freezeAfterDays` days ago (90
