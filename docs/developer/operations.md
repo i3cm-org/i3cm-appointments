@@ -26,7 +26,9 @@ cannot be deleted; deactivate the account instead.
 The kernel's order operation `clone` copies an appointment, a series with its rule, into the own room of its
 organizer's calendar (`ownRoom` of the `appointments:Calendar`); in another calendar's own room it is refused with
 `appointments.not_organizer`. The clone has the same attendees and guests, without any answer. The clone of an
-occurrence moved on its own no longer belongs to the series, and the clone of a frozen appointment is open.
+occurrence moved on its own no longer belongs to the series, and the clone of a frozen appointment is open. The
+clone of a series does not take along the occurrences moved on their own; their starts stay left out (`skipped`).
+The clone of a cancelled appointment is cancelled until `status` is written.
 Calendars and reminders cannot be cloned. A clone refers to its original (`clonedFrom`), which can be deleted only
 once the clone is gone or that link is removed. A task about an appointment (`concerns`) keeps it from being deleted
 in the same way.
