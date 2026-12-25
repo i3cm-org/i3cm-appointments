@@ -178,6 +178,6 @@ appointments-calendar-remind-1440 = 1 Tag vorher
 appointments-calendar-remind-2880 = 2 Tage vorher
 appointments-calendar-remind-own = Eigener Wert (Minuten vorher):
 appointments-calendar-remind-hint = Bei ganztägigen Terminen zählt die Zeit ab 8 Uhr des ersten Tages.
-appointments-calendar-remind-off = Es gehen noch keine Erinnerungen hinaus: Die Verwaltung hat kein Postfach dafür eingestellt.
+appointments-calendar-remind-off = Es gehen noch keine Erinnerungen hinaus: Die Verwaltung hat dafür noch kein Postfach eingerichtet, das senden kann.
 appointments-calendar-remind-no-address = An Ihrem Konto steht keine Mailadresse, an die eine Erinnerung gehen könnte.
 appointments-calendar-remind-problem = Die letzte Erinnerung ließ sich nicht verschicken. Bitte prüfen Sie die Mailadresse an Ihrem Konto.

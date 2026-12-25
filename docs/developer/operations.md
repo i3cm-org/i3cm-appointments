@@ -28,15 +28,21 @@ occurrence moved on its own is frozen after its series, a series without an end 
 frozen appointment refuses every change with `appointments.frozen` or the kernel's `object.frozen`; its
 data sources go on answering, with `frozen: true`.
 
-`remindDue` runs as the schedule of the module, every minute. It sends each person with a reminder one mail
-with all that begins within their lead time and that they were not told of yet, up to five minutes early:
-what they organize, what they are invited to unless they declined, and what a group of theirs is invited to
-once they accepted. Whole days count from 8 o'clock of the first day in the time zone of the tenant. A new
-time is told again. The mails go out through `mail:sendRendered`. A run stops after some seconds and answers
-`more`; the next one goes on. It answers `off` without a mailbox in the configuration, and
-`problem: "mailbox"` or `"right"` when the module's account `reminder` may not read the mailbox or not send
-from it. An address the module `mail` refuses is noted (`problem` in `settingsData`) and not tried again for
-the same appointment.
+`remindDue` runs as the schedule of the module, every minute; nobody else can start it. It sends each person
+with a reminder one mail with all that begins within their lead time and that they were not told of yet, up to
+five minutes early: what they organize, what they are invited to unless they declined, and what a group of
+theirs is invited to once they accepted, also tentatively, and as long as they belong to the group. Whole days
+count from 8 o'clock of the first day. That hour and the times in the mail are in the time zone of the tenant.
+A new start is told again, a new end is not. Titles and places are cut after 200 letters.
+
+The mails go out through `mail:sendRendered`. A run stops after some seconds and answers `more`; the next one
+goes on. With the module `mail` 0.16 a run sends about 20 mails, so of more than some 100 people to be reminded
+of the same start the last are told late, and those not reached before it starts are not told at all. An address
+the module `mail` refuses is noted (`problem` in `settingsData`) and not tried again for the same occurrence.
+
+It sends nothing and answers `problem` while the mailbox cannot be used: `off` (none is configured), `mailbox`
+(the account `reminder` cannot read it), `right` (it may not send from it), `smtp` (it has no `smtpServer`),
+`sender` (its sender is not an address) or `retired`. `ready` in `settingsData` is then false.
 
 ## Data sources
 
@@ -45,7 +51,7 @@ the same appointment.
 | `busyData` | `calendars` (1 to 50), `from`, `to`, `except`? (an appointment the caller may change, left out) | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
 | `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{calendar, items: [...]}`: the caller's own calendar (`null` without one) and the occurrences in the caller's calendars, with `reply`, `outstanding` and `frozen` |
 | `appointmentData` | `id` | the appointment with `mayChange`, `frozen`, `room` (where whoever may change it creates a further guest, else `null`), `attendees`, `throughGroups` (`[{calendar, name, group, reply}]`; the second lists who answered as a member of an invited group) `guests` (`[{id, name, email, reply}]`) and, of a series, `moved` (`[{id, title, location, attendees, guests}]`: the occurrences moved on their own that still stand); only answers to the current time count |
-| `settingsData` | — | `{calendar, sharedWith: [{calendar, name}], groupsWithout, reminder: {minutes, problem, ready, address}}`: when the caller is reminded (`ready`: a mailbox is configured, `address`: the account has a mail address), whom the caller's calendar is shared with, and for `appointments:admin` the groups without a calendar (`null` for others) |
+| `settingsData` | — | `{calendar, sharedWith: [{calendar, name}], groupsWithout, reminder: {minutes, problem, ready, address}}`: when the caller is reminded (`ready`: there is a mailbox reminders can be sent from, `address`: the account has a mail address), whom the caller's calendar is shared with, and for `appointments:admin` the groups without a calendar (`null` for others) |
 | `calendarFileData` | `id` | `{mediaType, text}`: an iCalendar file (RFC 5545) |
 
 A period is at most 92 days long. A computation covers at most 2000 appointments of the whole tenant that

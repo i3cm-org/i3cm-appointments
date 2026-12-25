@@ -58,7 +58,7 @@ export const profiles: ProfileDef[] = [
   { name: "reminder", rights: [
     { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer", "appointments:Config", "base:ModuleConfig"], room: "appointments" },
     { sign: "+", art: ["read", "write"], types: ["appointments:Reminder"], room: "appointments/calendars" },
-    { sign: "+", art: ["read"], types: ["base:Account"], room: "root" } ] },
+    { sign: "+", art: ["read"], types: ["base:Account", "base:Group", "base:GroupMembership"], room: "root" } ] },
 ];
 /** The module's own accounts. The first one runs the placement rule and the checks. */
 export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }, { name: "busy", profiles: ["busyReader"] }, { name: "freezer", profiles: ["freezer"] }, { name: "reminder", profiles: ["reminder"] } ];
@@ -107,13 +107,13 @@ export const operations: OperationDef[] = [
   { name: "endSeries", impersonates: ["system"], humanOnly: true },
   { name: "respond", impersonates: ["system"], humanOnly: true },
   { name: "setReminder", impersonates: ["system"], humanOnly: true },
-  { name: "remindDue", impersonates: ["reminder"] },
+  { name: "remindDue", impersonates: ["system", "reminder"] },
   { name: "freezePast", impersonates: ["freezer"] },
   { name: "guardConfig", hookOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
   { name: "appointmentData", dataSource: true },
-  { name: "settingsData", impersonates: ["system"], humanOnly: true, dataSource: true },
+  { name: "settingsData", impersonates: ["system", "reminder"], humanOnly: true, dataSource: true },
   { name: "calendarFileData", dataSource: true },
   { name: "onAppointmentStep", impersonates: ["system"], hookOnly: true },
   { name: "guardFields", impersonates: ["system"], hookOnly: true },

@@ -349,5 +349,5 @@ export async function order(api: Fetch, ops: object[]): Promise<void> {
 /** What `settingsData` tells; `groupsWithout` is `null` for whoever opens no calendars for others. */
 export interface Settings { calendar: string | null; sharedWith: { calendar: string; name: string | null }[]; groupsWithout: { id: string; name: string | null }[] | null; reminder: ReminderState }
 
-/** `ready`: the administration has set a mailbox; `address`: the account has a mail address. */
+/** `ready`: there is a mailbox to send from; `address`: the account has a mail address. */
 export interface ReminderState { minutes: number | null; problem: string | null; ready: boolean; address: boolean }

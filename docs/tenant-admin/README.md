@@ -33,7 +33,7 @@ Everyone sets under *Settings* on the calendar page how long before an appointme
 to the address of the account. Nothing is sent until you have set this up:
 
 1. Create a mailbox of its own for reminders with the module `mail` (`mail:createMailbox`, with
-   `smtpServer`), and note the ids of the mailbox and its room. **Take no mailbox people work with:** the
+   `smtpServer`; raise its `sendRate` when many people meet at the same time), and note the ids of the mailbox and its room. **Take no mailbox people work with:** the
    right to send includes reading and changing every mail in it.
 2. Assign `mail:sender` at that room to the module's account `reminder`. Its id is the `carrier` of the
    assignment of `appointments:reminder` in `GET /v1/assignments`:
@@ -46,8 +46,11 @@ to the address of the account. Nothing is sent until you have set this up:
 3. Write the id of the mailbox to `reminderMailbox` of the configuration (see above).
 
 The mails name title, time and place of appointments and stay in that mailbox. Whoever may read it learns
-when everyone meets whom about what, so give nobody else the right to read there. A mailbox that is retired
-or has no `smtpServer` makes every run of the schedule fail.
+when everyone meets whom about what, so give nobody else the right to read there.
+
+While something is missing, the calendar page tells everyone who set a reminder that none go out. What is
+missing says `problem` in the answer of the schedule, see `remindDue` in the
+[operations](../developer/operations.md).
 
 The profiles `organizer`, `invitee` and `reader` are assigned by the module. Do not assign them by hand.
 

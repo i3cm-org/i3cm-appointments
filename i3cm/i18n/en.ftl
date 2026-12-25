@@ -178,6 +178,6 @@ appointments-calendar-remind-1440 = 1 day before
 appointments-calendar-remind-2880 = 2 days before
 appointments-calendar-remind-own = Own value (minutes before):
 appointments-calendar-remind-hint = For all-day appointments the time counts from 8 o'clock on the first day.
-appointments-calendar-remind-off = No reminders go out yet: the administration has not set a mailbox for them.
+appointments-calendar-remind-off = No reminders go out yet: the administration has not set up a mailbox that can send them.
 appointments-calendar-remind-no-address = Your account has no mail address a reminder could go to.
 appointments-calendar-remind-problem = The last reminder could not be sent. Please check the mail address of your account.

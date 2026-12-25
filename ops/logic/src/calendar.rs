@@ -266,7 +266,12 @@ pub fn settings(host: &dyn Host) -> Result<Value, String> {
             }
         }
     }
-    let reminder = remind::shown(&*sys, &me, own.as_ref().and_then(|c| c["id"].as_str()))?;
+    let reminder = remind::shown(
+        host,
+        &*sys,
+        &me,
+        own.as_ref().and_then(|c| c["id"].as_str()),
+    )?;
     let mut groups = Value::Null;
     if opens_for_others(host)? {
         let mut without = vec![];

@@ -54,6 +54,7 @@ fn opposite(reference: &str) -> &'static str {
         "appointments:Answer.calendar" => "givenAnswers",
         "appointments:Guest.visit" => "guests",
         "appointments:Reminder.calendar" => "reminder",
+        "base:GroupMembership.member" => "groupMemberships",
         "base:Assignment.holder" => "assignments",
         _ => "other",
     }
@@ -78,6 +79,15 @@ impl K {
             };
             w.objects.insert(id.into(), o);
         }
+        let member = Obj {
+            types: [("base:GroupMembership".to_string(), Map::new())].into(),
+            links: vec![
+                ("base:GroupMembership.member".into(), "carla".into()),
+                ("base:GroupMembership.group".into(), "club".into()),
+            ],
+            ..Default::default()
+        };
+        w.objects.insert("member".into(), member);
         K {
             w: Rc::new(RefCell::new(w)),
             me: "anna".into(),
@@ -1693,7 +1703,10 @@ fn with_mail(k: &K) {
     w.objects.insert(
         "box".into(),
         Obj {
-            types: of("mail:Mailbox", &json!({})),
+            types: of(
+                "mail:Mailbox",
+                &json!({ "account": "reminders@example.org", "smtpServer": "smtp.example.org:465" }),
+            ),
             links: vec![("mail:Mailbox.room".into(), "r-mail".into())],
             ..Default::default()
         },
@@ -1751,7 +1764,11 @@ fn whoever_takes_part_is_reminded_once() {
     answer("carla", "accepted");
     assert_eq!(run_due(&k).1, [("carla@example.org".to_string(), subject)]);
 
-    // a new time is told again, but not to whoever declined
+    // an end moved later is no news, a new start is, but not to whoever declined
+    let t = json!({ "end": "2026-12-24T14:00:00Z" });
+    k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: t } }]))
+        .unwrap();
+    assert_eq!(run_due(&k).0["sent"], 0);
     let t = from_to("12:20", "13:00");
     k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: t } }]))
         .unwrap();
@@ -1876,17 +1893,98 @@ fn an_address_that_is_refused_stops_nobody_else() {
 }
 
 #[test]
-fn without_a_mailbox_it_may_use_nothing_is_sent() {
+fn without_a_mailbox_that_sends_nothing_is_noted() {
     let (k, _) = office();
     remind(&k, "anna", 60);
     meet(&k, &[], from_to("12:30", "13:00"));
-    assert_eq!(run_due(&k).0, json!({ "sent": 0, "off": true }));
+    let problem = || {
+        let (out, mails) = run_due(&k);
+        assert!(mails.is_empty());
+        let shown = k.call("settingsData", json!({})).unwrap()["reminder"]["ready"].clone();
+        assert_eq!(shown, out["problem"].is_null());
+        out["problem"].clone()
+    };
+    assert_eq!(problem(), "off");
     with_mail(&k);
-    let mut gone = k.w.borrow_mut().objects.remove("box").unwrap();
-    assert_eq!(run_due(&k).0["problem"], "mailbox");
-    gone.links[0].1 = "r-other".into();
-    k.w.borrow_mut().objects.insert("box".into(), gone);
-    assert_eq!(run_due(&k).0["problem"], "right");
+    let good = k.w.borrow_mut().objects.remove("box").unwrap();
+    assert_eq!(problem(), "mailbox");
+    let with = |change: &dyn Fn(&mut Obj)| {
+        let mut o = good.clone();
+        change(&mut o);
+        k.w.borrow_mut().objects.insert("box".into(), o);
+        problem()
+    };
+    let set = |o: &mut Obj, key: &str, v: Value| {
+        o.types
+            .get_mut("mail:Mailbox")
+            .unwrap()
+            .insert(key.into(), v);
+    };
+    assert_eq!(with(&|o| o.links[0].1 = "r-other".into()), "right");
+    assert_eq!(with(&|o| set(o, "smtpServer", Value::Null)), "smtp");
+    assert_eq!(with(&|o| set(o, "account", json!("login"))), "sender");
+    assert_eq!(
+        with(&|o| {
+            let state = json!({ "state": "retired" }).as_object().unwrap().clone();
+            o.types.insert("dms:Channel".into(), state);
+        }),
+        "retired"
+    );
+    // nothing was noted, so it is told once the mailbox works
+    k.w.borrow_mut().objects.insert("box".into(), good);
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn whoever_leaves_a_group_hears_no_more_of_its_appointments() {
+    let (k, [.., club]) = office();
+    with_mail(&k);
+    remind(&k, "carla", 60);
+    let mut p = from_to("12:30", "13:00");
+    p["recurrence"] = json!("FREQ=DAILY");
+    let id = meet(&k, &[&club], p);
+    let p = json!({ "id": id, "reply": "tentative" });
+    k.as_("carla").call("respond", p).unwrap();
+    // also through a group within the group
+    let staff = json!({ "name": "Staff" }).as_object().unwrap().clone();
+    let staff = Obj {
+        types: [("base:Group".to_string(), staff)].into(),
+        ..Default::default()
+    };
+    let to = |who: &str, group: &str| Obj {
+        types: [("base:GroupMembership".to_string(), Map::new())].into(),
+        links: vec![
+            ("base:GroupMembership.member".into(), who.into()),
+            ("base:GroupMembership.group".into(), group.into()),
+        ],
+        ..Default::default()
+    };
+    k.w.borrow_mut().objects.remove("member");
+    assert_eq!(run_due(&k).0["sent"], 0);
+    let put = |id: &str, o: Obj| drop(k.w.borrow_mut().objects.insert(id.into(), o));
+    put("staff", staff);
+    put("m1", to("carla", "staff"));
+    assert_eq!(run_due(&k).0["sent"], 0);
+    put("m2", to("staff", "club"));
+    put("m3", to("club", "staff"));
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn only_the_schedule_sends_and_long_texts_are_cut() {
+    let (k, _) = office();
+    with_mail(&k);
+    remind(&k, "anna", 60);
+    let mut p = from_to("12:30", "13:00");
+    p["title"] = json!("ü".repeat(100_000));
+    p["location"] = json!("x".repeat(100_000));
+    meet(&k, &[], p);
+    let r = k.call("remindDue", json!({}));
+    assert_eq!(error_of(r), "appointments.module_only");
+    k.as_(SYSTEM).call("remindDue", json!({})).unwrap();
+    let mails = std::mem::take(&mut k.w.borrow_mut().mails);
+    assert!(mails[0].to_string().len() < 2000);
+    assert!(mails[0]["subject"].as_str().unwrap().contains("ü…, Do"));
 }
 
 #[test]

@@ -108,7 +108,7 @@ export class Reminder {
   minutes!: Int;
   /** The language of the mails. */
   language!: Enum<"de" | "en">;
-  /** Occurrences still to come that a mail was sent for: id, revision and start. */
+  /** Occurrences still to come that a mail was sent for: id and start. */
   sent?: string[];
   /** Why the last mail could not be made: the error id of the module `mail`. */
   problem?: string;
