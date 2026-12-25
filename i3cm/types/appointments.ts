@@ -49,6 +49,8 @@ export class Appointment {
   recurrence?: Recurrence;
   /** When the last occurrence of a series with an end is over; written by the module only. */
   @indexed seriesEnd?: DateTime;
+  /** When someone last wrote the time of the existing appointment; written by the module only. */
+  @indexed timeChangedAt?: DateTime;
   /** Starts of occurrences left out: RFC 3339 in UTC, or `YYYY-MM-DD` in an all-day series. */
   skipped?: string[];
   /** The start this appointment had in its series, in the form of `skipped`. */
@@ -97,6 +99,6 @@ export class Guest {
 /** The module's configuration in the tenant. */
 @ns("appointments")
 export class Config extends ModuleConfig {
-  /** Days after its last occurrence when an appointment is frozen: 90 if empty, never if 0. Freezing cannot be undone. */
+  /** Days after its last occurrence when an appointment is frozen: 90 if empty, never if 0, else at least 30. Freezing cannot be undone. */
   freezeAfterDays?: Int;
 }

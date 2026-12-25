@@ -122,7 +122,9 @@ export interface GuestEntry { id?: string; name: string; email: string }
  *  when that is `day`. */
 export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[]; guests: GuestEntry[];
   /** What a copy takes along that the form does not show, as parameters of `schedule`. */
-  along?: object }
+  along?: object;
+  /** How many attendees of the original a copy leaves out, since the caller cannot see their calendars. */
+  left?: number }
 
 /** Whether the local times of a draft exist on its day: when summer time begins, an hour does not. */
 export function exists(d: Draft): boolean {
@@ -239,9 +241,10 @@ export function draftOf(i: Item, detail: Detail): Draft {
 export function copyOf(i: Item, detail: Detail, calendars: CalendarName[], today: string): Draft {
   const d = draftOf(i, detail);
   const day = d.day < today ? today : d.day;
+  const attendees = d.attendees.filter((a) => calendars.some((c) => c.id === a));
   return {
     ...d, day, last: keepLength(d.day, day, d.last), from: d.from || "10:00", until: d.until || "11:00",
-    attendees: d.attendees.filter((a) => calendars.some((c) => c.id === a)),
+    attendees, left: d.attendees.length - attendees.length,
     guests: d.guests.map(({ name, email }) => ({ name, email })),
     along: {
       ...(detail.description ? { description: detail.description } : {}),

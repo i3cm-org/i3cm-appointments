@@ -162,3 +162,5 @@ appointments-calendar-left-out-all = Day and time change only for a single occur
 appointments-calendar-copy = Copy
 appointments-Config-name = Configuration of appointments
 appointments-Config-description = Configuration of appointments
+appointments-calendar-copy-along = The description, the tentative status, whether it keeps anyone busy and what it is about are copied as well, where given.
+appointments-calendar-copy-left = Some attendees are missing from the copy, since you cannot see their calendars.

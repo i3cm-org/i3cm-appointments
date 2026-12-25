@@ -59,6 +59,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "checkAppointments" => invite::check(host, params),
         "checkAnswers" => invite::check_answers(host, params),
         "freezePast" => freeze::past(host),
+        "guardConfig" => freeze::guard_config(params),
         "guardDelete" => invite::guard_delete(host, params),
         "busyData" => view::busy(host, params),
         "agendaData" => view::agenda(host, params),

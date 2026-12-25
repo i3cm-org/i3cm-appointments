@@ -221,6 +221,8 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     invited, guests.box, guestLine,
     ...(truncated ? [el("p", { class: "appt-hint" }, desk.t(text("truncated")))] : []),
     ...(others ? [el("p", { class: "appt-wide" }, `${desk.t(text("others"))} ${others}`)] : []),
+    ...(Object.keys(d.along ?? {}).length ? [el("p", { class: "appt-wide appt-hint" }, desk.t(text("copy-along")))] : []),
+    ...(d.left ? [el("p", { class: "appt-wide appt-hint" }, desk.t(text("copy-left")))] : []),
     status, box);
 }
 

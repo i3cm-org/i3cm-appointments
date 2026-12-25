@@ -162,3 +162,5 @@ appointments-calendar-left-out-all = Tag und Uhrzeit ändern Sie nur für einen 
 appointments-calendar-copy = Kopieren
 appointments-Config-name = Einstellungen der Termine
 appointments-Config-description = Einstellungen der Termine
+appointments-calendar-copy-along = Beschreibung, Vorbehalt, die Angabe „belegt niemanden“ und der Bezug zu Akten oder Kunden werden übernommen, soweit vorhanden.
+appointments-calendar-copy-left = Einige Teilnehmer fehlen in der Kopie, weil Sie deren Kalender nicht sehen.

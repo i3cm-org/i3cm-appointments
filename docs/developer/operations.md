@@ -19,9 +19,11 @@ on the request of a person, not of an agent or of other code.
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
 nobody else takes part.
 
-`freezePast` runs only as the schedule of the module, once an hour, at most 100 appointments each time. It
-freezes appointments whose last occurrence ended more than `freezeAfterDays` days ago (90 without a
-configuration, never with 0), and leaves out those that work of another module still holds open. A
+`freezePast` runs as the schedule of the module, once an hour, a portion each time; started by hand it does
+the same. It freezes appointments whose last occurrence ended more than `freezeAfterDays` days ago (90
+without a configuration, never with 0, else at least 30) and that were neither created nor given another
+time since then. It leaves out those that are blocked or that work of another module still holds open. An
+occurrence moved on its own is frozen after its series, a series without an end never. A
 frozen appointment refuses every change with `appointments.frozen` or the kernel's `object.frozen`; its
 data sources go on answering, with `frozen: true`.
 

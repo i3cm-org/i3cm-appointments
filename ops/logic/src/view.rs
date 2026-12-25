@@ -198,7 +198,7 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
             let mut item = json!({
                 "id": view["id"], "title": a.get("title"), "location": a.get("location"), "status": a.get("status"),
                 "series": times.rule.is_some(), "organizer": organizer, "organizes": organizes,
-                "invited": invited, "reply": reply, "outstanding": invited && reply.is_none(), "occurrence": s.key(),
+                "invited": invited, "reply": reply, "outstanding": invited && reply.is_none() && !is_frozen(&view), "occurrence": s.key(),
                 "frozen": is_frozen(&view),
             });
             if let (Some(i), Value::Object(t)) = (item.as_object_mut(), s.json()) {
@@ -264,8 +264,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .collect();
     let guests = guests_of(host, &view, a)?;
     let may_change = !is_frozen(&view) && host.may(id, "write")?;
-    // the occurrences moved on their own that still stand and can be changed: what is
-    // done to the series means them as well
+    // the occurrences moved on their own that still stand: what is done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let Ok(v) = host.get(&x) else { continue };
@@ -273,7 +272,6 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         if text(m, "status") != Some("cancelled")
-            && !is_frozen(&v)
             && first(&v, "organizer") == first(&view, "organizer")
         {
             moved.push(json!({

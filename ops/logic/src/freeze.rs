@@ -2,17 +2,18 @@
 //! changes, answers or deletes it any more; the kernel knows no way back.
 
 use crate::time::stamp;
-use crate::{APPOINTMENT, CONFIG, Host, all, attrs, error};
+use crate::{APPOINTMENT, CONFIG, Host, attrs, end, error, first};
 use chrono::Duration;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 /// Days after its end when an appointment is frozen, unless the configuration says otherwise.
 const DAYS: i64 = 90;
-/// Longer than any calendar reaches back.
-const MAX_DAYS: i64 = 36500;
-/// Appointments per run; what is left waits for the next one.
-pub const PORTION: usize = 100;
+/// What the configuration may say besides 0.
+const ALLOWED: std::ops::RangeInclusive<i64> = 30..=36500;
+/// Appointments, answers and guests per run; what is left waits for the next one. An order has ten
+/// seconds, and one that took too long would take as long the next time.
+pub const PORTION: usize = 500;
 
 pub fn is_frozen(view: &Value) -> bool {
     view["frozen"] == json!(true)
@@ -32,59 +33,91 @@ pub fn still_open(view: &Value) -> Result<(), String> {
     ))
 }
 
-/// Schedule, as the module's account: freezes appointments whose last occurrence ended long ago.
-pub fn past(host: &dyn Host) -> Result<Value, String> {
-    let sys = host.as_carrier("system")?;
-    if sys.me() != host.me() {
-        return Err(error(
-            "appointments.schedule_only",
-            409,
-            "only the module's schedule freezes appointments",
-            "Nothing to do: it runs by itself.",
-            json!({}),
-        ));
+/// Hook before a write of the configuration: freezing cannot be undone, so a slip must not freeze
+/// what has just taken place.
+pub fn guard_config(params: &Value) -> Result<Value, String> {
+    let days = &params["op"]["types"][CONFIG]["freezeAfterDays"];
+    if days.is_null()
+        || days
+            .as_i64()
+            .is_some_and(|n| n == 0 || ALLOWED.contains(&n))
+    {
+        return Ok(json!({ "ok": true }));
     }
+    Err(error(
+        "appointments.bad_days",
+        400,
+        "this number of days cannot be used",
+        "Pass 30 to 36500 days, or 0 to freeze nothing.",
+        json!({ "min": ALLOWED.start(), "max": ALLOWED.end() }),
+    ))
+}
+
+/// Schedule: freezes appointments whose last occurrence ended long ago, with rights that suffice for
+/// nothing else. Whoever else starts it only does earlier what the next run would do.
+pub fn past(host: &dyn Host) -> Result<Value, String> {
+    let sys = host.as_carrier("freezer")?;
     let config = sys.query(CONFIG, &json!({ "limit": 1 }))?;
     let days = attrs(&config["items"][0], CONFIG)
         .and_then(|c| c.get("freezeAfterDays")?.as_i64())
         .unwrap_or(DAYS);
-    if days <= 0 {
+    if days == 0 {
         return Ok(json!({ "frozen": 0, "off": true }));
     }
-    let before = sys.now() - Duration::days(days.min(MAX_DAYS));
+    let before = sys.now() - Duration::days(days.clamp(*ALLOWED.start(), *ALLOWED.end()));
     // a day is over everywhere on earth half a day after it is in UTC
     let day = (before - Duration::hours(12)).date_naive();
-    // The kernel has no savepoints: one appointment that work of another module holds open would
-    // fail the whole run, so these are left out beforehand.
-    let held: HashSet<String> = all(&*sys, APPOINTMENT, "@appointments:heldOpen", usize::MAX)?
-        .iter()
-        .filter_map(|v| v["id"].as_str().map(String::from))
-        .collect();
+    // what was entered late, or moved into the past by mistake, can be put right as long
     let wh = format!(
-        "_frozen = false and (seriesEnd < '{at}' or (recurrence.empty() and (end < '{at}' or lastDay < '{day}')))",
+        "_frozen = false and _createdAt < '{at}' and (timeChangedAt.empty() or timeChangedAt < '{at}') and (seriesEnd < '{at}' or (recurrence.empty() and (end < '{at}' or lastDay < '{day}')))",
         at = stamp(before)
     );
     let mut ops: Vec<Value> = vec![];
+    let mut weight = 0;
+    let mut more = false;
+    let mut series: HashMap<String, bool> = HashMap::new();
     let mut after = Value::Null;
-    loop {
-        let mut f = json!({ "where": wh, "limit": 500 });
+    'pages: loop {
+        let mut f = json!({ "where": wh, "limit": 500, "references": true });
         if !after.is_null() {
             f["after"] = after;
         }
         let page = sys.query(APPOINTMENT, &f)?;
-        let ids = page["items"].as_array().into_iter().flatten();
-        ops.extend(
-            ids.filter_map(|v| v["id"].as_str())
-                .filter(|id| !held.contains(*id))
-                .map(|id| json!({ "op": "freeze", "id": id })),
-        );
+        for v in page["items"].as_array().into_iter().flatten() {
+            let id = v["id"].as_str().unwrap_or_default();
+            // An occurrence moved on its own waits for its series: a frozen one would keep the
+            // series from being deleted.
+            if let Some(s) = first(v, "changedFrom") {
+                let done = match series.get(&s) {
+                    Some(d) => *d,
+                    None => {
+                        let d = is_frozen(&sys.get(&s)?);
+                        series.insert(s, d);
+                        d
+                    }
+                };
+                if !done {
+                    continue;
+                }
+            }
+            // The kernel has no savepoints: one appointment that is blocked, or that work of another
+            // module holds open, would fail the whole run, and the next one as well.
+            if !sys.may(id, "freeze")? {
+                continue;
+            }
+            let parts = end(&*sys, v, "answers")?.len() + end(&*sys, v, "guests")?.len();
+            if !ops.is_empty() && weight + 1 + parts > PORTION {
+                more = true;
+                break 'pages;
+            }
+            weight += 1 + parts;
+            ops.push(json!({ "op": "freeze", "id": id }));
+        }
         after = page["next"].clone();
-        if ops.len() >= PORTION || after.is_null() {
+        if after.is_null() {
             break;
         }
     }
-    let more = ops.len() > PORTION || !after.is_null();
-    ops.truncate(PORTION);
     if !ops.is_empty() {
         sys.order(&json!(ops))?;
     }

@@ -33,7 +33,7 @@ export const profiles: ProfileDef[] = [
     // Group: a right on Carrier does not show the name of a group
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group"], room: "root" } ] },
   /** Only for the module's account: keeps calendars with their rooms and assignments, places
-   *  invitations, writes answers and freezes what is long over. */
+   *  invitations and writes answers. */
   { name: "system",
     selfService: "module account: makes calendars and writes answers inside operations that check the caller first",
     rights: [
@@ -43,15 +43,17 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "appointments/calendars" },
     // delete: the kernel lets an account assign only rights it holds itself (profile organizer)
     { sign: "+", art: ["read", "write", "create", "delete", "place", "remove"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
-    { sign: "+", art: ["freeze"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
-    { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" },
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
   /** Only for the module's second account: reads to compute busy times, and can grant nothing. */
   { name: "busyReader", rights: [
     { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer"], room: "appointments" } ] },
+  /** Only for the module's third account: freezes what is long over, and can neither write nor grant. */
+  { name: "freezer", rights: [
+    { sign: "+", art: ["read", "freeze"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
+    { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" } ] },
 ];
 /** The module's own accounts. The first one runs the placement rule and the checks. */
-export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }, { name: "busy", profiles: ["busyReader"] } ];
+export const carriers: CarrierDef[] = [ { name: "system", profiles: ["system"] }, { name: "busy", profiles: ["busyReader"] }, { name: "freezer", profiles: ["freezer"] } ];
 
 /** Puts an appointment into the invited room of every attendee, and takes it out again. */
 export const placements = [
@@ -61,8 +63,6 @@ export const placements = [
 export const filters: Record<string, FilterDef> = {
   /** Appointments that take place. */
   active: { type: "appointments:Appointment", where: "status != 'cancelled'" },
-  /** Appointments that cannot be frozen yet, since work of some module still hangs at them. */
-  heldOpen: { type: "appointments:Appointment", where: "_freezable = false and _frozen = false" },
 };
 
 /**
@@ -76,12 +76,12 @@ export const filters: Record<string, FilterDef> = {
  * - endSeries ends a series at a day: what took place stays, later occurrences moved on their own
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
- * - freezePast freezes appointments long over; only the schedule runs it.
+ * - freezePast freezes appointments long over; the schedule runs it. guardConfig checks the number of days.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
  *   occurrences in a period; appointmentData gives one appointment with its attendees and their
  *   answers, settingsData whom the caller's calendar is shared with; calendarFileData gives an
  *   appointment as an iCalendar file.
- * - guardFields keeps `revision`, `seriesEnd` and the answer of a guest for the module's account.
+ * - guardFields keeps `revision`, `seriesEnd`, `timeChangedAt` and the answer of a guest for the module's account.
  *   onAppointmentStep counts `revision` when an update writes the time, and notes when a series ends. checkAppointments,
  *   checkAnswers and checkCalendars check the end state of each order; guardDelete keeps an
  *   appointment with participants from being deleted before it is cancelled.
@@ -96,7 +96,8 @@ export const operations: OperationDef[] = [
   { name: "changeOccurrence" },
   { name: "endSeries", impersonates: ["system"], humanOnly: true },
   { name: "respond", impersonates: ["system"], humanOnly: true },
-  { name: "freezePast", impersonates: ["system"] },
+  { name: "freezePast", impersonates: ["freezer"] },
+  { name: "guardConfig", hookOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
   { name: "appointmentData", dataSource: true },
@@ -110,6 +111,8 @@ export const operations: OperationDef[] = [
   { name: "guardDelete", hookOnly: true },
 ];
 export const hooks: HookDef[] = [
+  { type: "appointments:Config", on: "create", phase: "before", op: "guardConfig" },
+  { type: "appointments:Config", on: "update", phase: "before", op: "guardConfig" },
   { type: "appointments:Appointment", on: "create", phase: "before", op: "guardFields" },
   { type: "appointments:Appointment", on: "update", phase: "before", op: "guardFields" },
   { type: "appointments:Guest", on: "create", phase: "before", op: "guardFields" },

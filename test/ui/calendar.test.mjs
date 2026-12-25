@@ -434,7 +434,7 @@ test("a copy takes the people without their answers, a day to come and what the 
     guests: [{ id: "g", name: "Z", email: "z@example.org", reply: "accepted" }],
   };
   const d = copyOf(i, detail, [{ id: "b", name: "Ben" }], "2027-03-01");
-  assert.deepEqual([d.day, d.last, d.repeat, d.attendees, d.guests], ["2027-03-01", "2027-03-02", "", ["b"], [{ name: "Z", email: "z@example.org" }]]);
+  assert.deepEqual([d.day, d.last, d.repeat, d.left, d.attendees, d.guests], ["2027-03-01", "2027-03-02", "", 1, ["b"], [{ name: "Z", email: "z@example.org" }]]);
   assert.deepEqual(request(d, "Europe/Berlin"), {
     title: "Talk", location: "Hall", description: "bring plans", concerns: ["p1"], tentative: true, zone: "Europe/Berlin", attendees: ["b"],
     guests: [{ name: "Z", email: "z@example.org" }], start: "2027-03-01T21:00:00.000Z", end: "2027-03-01T23:30:00.000Z",
@@ -448,8 +448,8 @@ test("what is frozen can only be copied, and the copy is a new appointment", asy
       item({ organizes: true, invited: false, frozen: true, firstDay: "2027-01-05", lastDay: "2027-01-05" }),
       item({ id: "v", frozen: true, start: "2027-01-06T09:00:00Z", end: "2027-01-06T10:00:00Z" })] }),
     objects: () => [{ id: "me", displayName: "Me" }],
-    appointmentData: () => ({ id: "a", title: "Site meeting", location: null, series: false, mayChange: false, room: null, moved: [], throughGroups: [], guests: [],
-      attendees: [{ calendar: "b", name: "Ben", group: false, reply: "declined" }] }),
+    appointmentData: () => ({ id: "a", title: "Site meeting", location: null, description: "plans", series: false, mayChange: false, room: null, moved: [], throughGroups: [], guests: [],
+      attendees: [{ calendar: "b", name: "Ben", group: false, reply: "declined" }, { calendar: "gone", name: null, group: false, reply: null }] }),
     busyData: (b) => ({ calendars: b.calendars.map((x) => ({ calendar: x, busy: [] })) }),
     schedule: () => ({ id: "n" }),
   });
@@ -458,9 +458,10 @@ test("what is frozen can only be copied, and the copy is a new appointment", asy
   press(named(c, "appointments-calendar-copy"));
   await rest();
   assert.ok(field(c, "b"), "whoever was invited stands in the list");
+  assert.match(words(c), /copy-along.*copy-left/);
   enter(c, "day", { value: "2031-02-03" });
   press(named(c, "appointments-calendar-save"));
   await rest();
-  assert.deepEqual(calls.find(([n]) => n === "schedule")[1], { title: "Site meeting", attendees: ["b"], firstDay: "2031-02-03", lastDay: "2031-02-03" });
+  assert.deepEqual(calls.find(([n]) => n === "schedule")[1], { description: "plans", title: "Site meeting", attendees: ["b"], firstDay: "2031-02-03", lastDay: "2031-02-03" });
   assert.equal(calls.some(([n]) => n === "orders"), false);
 });

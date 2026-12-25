@@ -1,6 +1,6 @@
 //! Appointments: inviting, changing single occurrences, answering, and the rules on the end state.
 
-use crate::freeze::{is_frozen, still_open};
+use crate::freeze::still_open;
 use crate::time::{Span, Times, normal_key, stamp, zone_named};
 use crate::{
     ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids,
@@ -258,9 +258,7 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         let after = text(m, "originalStart").is_some_and(|k| k >= cut.as_str());
-        // a frozen one took place long ago
         if after
-            && !is_frozen(&v)
             && text(m, "status") != Some("cancelled")
             && first(&v, "organizer") == first(&view, "organizer")
         {
@@ -270,11 +268,11 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if !later.is_empty() {
         host.order(&json!(later))?;
     }
-    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule, "seriesEnd": over } } }]))?;
+    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule, "seriesEnd": over, "timeChangedAt": stamp(host.now()) } } }]))?;
     Ok(json!({ "id": id, "recurrence": rule, "cancelled": later.len() }))
 }
 
-/// Hook before a create or update: `revision`, `seriesEnd` and the answer of a guest belong to the module's
+/// Hook before a create or update: `revision`, `seriesEnd`, `timeChangedAt` and the answer of a guest belong to the module's
 /// account; otherwise an old answer could be made valid again, or one invented.
 pub fn guard_fields(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let types = &params["op"]["types"];
@@ -296,14 +294,14 @@ pub fn guard_fields(host: &dyn Host, params: &Value) -> Result<Value, String> {
             .as_object()
             .is_some_and(|w| keys.iter().any(|k| w.contains_key(*k)))
     };
-    let reserved = writes(APPOINTMENT, &["revision", "seriesEnd"])
+    let reserved = writes(APPOINTMENT, &["revision", "seriesEnd", "timeChangedAt"])
         || writes(GUEST, &["reply", "repliedAt", "revision"]);
     if reserved && host.as_carrier("system")?.me() != host.me() {
         return Err(error(
             "appointments.field_reserved",
             409,
             "only the module writes this",
-            "Leave out revision, seriesEnd, reply and repliedAt.",
+            "Leave out revision, seriesEnd, timeChangedAt, reply and repliedAt.",
             json!({}),
         ));
     }
@@ -391,7 +389,11 @@ pub fn on_step(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if new && over.is_none() {
         return Ok(json!({ "id": id, "changed": false }));
     }
-    sys.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "revision": n, "seriesEnd": over } } }]))?;
+    let mut set = json!({ "revision": n, "seriesEnd": over });
+    if !new {
+        set["timeChangedAt"] = json!(stamp(host.now()));
+    }
+    sys.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: set } }]))?;
     Ok(json!({ "id": id, "changed": true, "revision": n }))
 }
 
