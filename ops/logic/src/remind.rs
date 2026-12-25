@@ -4,7 +4,7 @@
 
 use crate::calendar::Person;
 use crate::time::{Span, Times, Window, instant, time, zone_named};
-use crate::view::{Given, given, group_of, in_window};
+use crate::view::{given, group_of, in_window};
 use crate::{
     APPOINTMENT, CONFIG, Host, REMINDER, all, all_ends, attrs, calendar, created, end, error,
     first, link, local, schedule_only, text,
@@ -204,7 +204,7 @@ struct Who {
     attendees: Vec<String>,
     /// Whether a group is among them.
     group: Option<bool>,
-    given: Option<HashMap<String, Given>>,
+    given: Option<HashMap<String, String>>,
 }
 
 /// Where among the ids, which are random, a run starts: each minute somewhere else. The steps of the
@@ -358,17 +358,21 @@ impl Run<'_> {
         let Some(answer) = answer else {
             return Ok(invited.then_some(true));
         };
-        if answer.reply == "declined" {
+        if answer == "declined" {
             return Ok(None);
         }
-        let via = answer.via.clone();
-        if !invited {
-            match self.group(&via)? {
-                Some(g) if person.belongs(self.sys, &g)? => {}
-                _ => return Ok(None),
+        if invited {
+            return Ok(Some(false));
+        }
+        // one of the groups invited, not only the one the answer came through
+        for c in self.appointments[of].attendees.clone() {
+            if let Some(g) = self.group(&c)?
+                && person.belongs(self.sys, &g)?
+            {
+                return Ok(Some(false));
             }
         }
-        Ok(Some(false))
+        Ok(None)
     }
 }
 

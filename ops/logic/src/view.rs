@@ -46,12 +46,6 @@ fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>
     )
 }
 
-/// A valid answer, and the attendee calendar it came through.
-pub struct Given {
-    pub reply: String,
-    pub via: String,
-}
-
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
 /// invitation that still stands.
 pub fn given(
@@ -59,30 +53,18 @@ pub fn given(
     view: &Value,
     a: &Map<String, Value>,
     attendees: &[String],
-) -> Result<HashMap<String, Given>, String> {
+) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
     for x in end(host, view, "answers")? {
         let x = host.get(&x)?;
         if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
             && revision(v) == revision(a)
-            && let Some(via) = text(v, "via").filter(|v| attendees.iter().any(|c| c == v))
+            && text(v, "via").is_some_and(|v| attendees.iter().any(|c| c == v))
         {
-            let reply = text(v, "reply").unwrap_or_default().to_string();
-            let via = via.to_string();
-            out.insert(c, Given { reply, via });
+            out.insert(c, text(v, "reply").unwrap_or_default().to_string());
         }
     }
     Ok(out)
-}
-
-fn answers(
-    host: &dyn Host,
-    view: &Value,
-    a: &Map<String, Value>,
-    attendees: &[String],
-) -> Result<HashMap<String, String>, String> {
-    let given = given(host, view, a, attendees)?;
-    Ok(given.into_iter().map(|(c, g)| (c, g.reply)).collect())
 }
 
 /// The group a calendar belongs to; `None` for that of a person.
@@ -160,26 +142,29 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
             HashMap::new()
         };
         for (c, person) in asked.iter().zip(&mut people) {
-            let answer = replies.get(c);
-            let reply = answer.map(|g| g.reply.as_str());
+            let reply = replies.get(c).map(String::as_str);
             let taken = if *c == organizer {
                 true
             } else if attendees.contains(c) {
                 reply != Some("declined")
             } else {
                 // invited through a group: busy once the person says so, and as long as it belongs to it
-                match answer.filter(|g| g.reply != "declined") {
-                    Some(g) => {
-                        if !groups.contains_key(&g.via) {
-                            groups.insert(g.via.clone(), group_of(&sys.get(&g.via)?));
+                // to one of the groups invited, not only the one the answer came through
+                let mut taken = false;
+                if reply.is_some_and(|r| r != "declined") {
+                    for x in &attendees {
+                        if !groups.contains_key(x) {
+                            groups.insert(x.clone(), group_of(&sys.get(x)?));
                         }
-                        match &groups[&g.via] {
-                            Some(owner) => person.belongs(&*sys, owner)?,
-                            None => false,
+                        if let Some(owner) = &groups[x]
+                            && person.belongs(&*sys, owner)?
+                        {
+                            taken = true;
+                            break;
                         }
                     }
-                    None => false,
                 }
+                taken
             };
             if taken {
                 spans.entry(c).or_default().extend(&at);
@@ -237,7 +222,7 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let organizes = Some(&organizer) == own.as_ref();
         let invited = !organizes && attendees.iter().any(|c| mine.contains(c));
         let reply = match &own {
-            Some(o) if invited => answers(host, &view, a, &attendees)?.remove(o),
+            Some(o) if invited => given(host, &view, a, &attendees)?.remove(o),
             _ => None,
         };
         for s in at {
@@ -284,7 +269,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let view = host.get(id)?;
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     let invited = end(host, &view, "attendees")?;
-    let mut replies = answers(host, &view, a, &invited)?;
+    let mut replies = given(host, &view, a, &invited)?;
     // a calendar the caller cannot read stays in the list without a name
     let row = |c: &String, reply: Option<String>| {
         let seen = host.get(c).ok();
