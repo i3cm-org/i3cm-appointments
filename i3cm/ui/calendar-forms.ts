@@ -172,7 +172,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
   const leftOut = () => {
     if (!series) return false;
     if (scope === "all") return [d.day !== was.day, d.last !== was.last, d.from !== was.from, d.until !== was.until].some(Boolean);
-    if (scope === "following" && (d.day !== was.day || (d.from === was.from && d.until === was.until && d.last === was.last))) return true;
+    if (scope === "following" && (d.day !== was.day || (d.from === was.from && d.until === was.until && (d.last || d.day) === (was.last || was.day)))) return true;
     return d.attendees.length !== was.attendees.length || d.attendees.some((c) => !was.attendees.includes(c))
       || d.guests.length !== was.guests.length || d.guests.some((g) => !g.id);
   };

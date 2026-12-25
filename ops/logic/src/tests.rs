@@ -1039,9 +1039,17 @@ fn a_series_goes_on_at_another_time() {
     let to = |from: &str, start: &str, end: &str| {
         k.call(
             "retimeSeries",
-            json!({ "id": id, "from": from, "start": start, "end": end }),
+            json!({ "id": id, "from": from, "start": start, "end": end, "title": "Later" }),
         )
     };
+    assert_eq!(
+        error_of(to(
+            "2027-01-07T09:00:00Z",
+            "2027-01-07T09:00:00Z",
+            "2027-01-07T10:00:00Z"
+        )),
+        "appointments.same_time"
+    );
     assert_eq!(
         error_of(to(
             "2027-01-07T09:00:00Z",
@@ -1072,6 +1080,7 @@ fn a_series_goes_on_at_another_time() {
         attrs(&m, APPOINTMENT).unwrap()["originalStart"],
         "2027-01-09T13:00:00Z"
     );
+    assert_eq!(attrs(&m, APPOINTMENT).unwrap()["title"], "Later");
     let items = b
         .call("agendaData", json!({ "from": FROM, "to": TO }))
         .unwrap()["items"]

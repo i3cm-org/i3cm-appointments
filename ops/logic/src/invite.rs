@@ -232,17 +232,34 @@ pub fn retime(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let old = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     let mut v = taken_over(old, params);
     let new = Times::read(&v)?.base;
+    if new == from {
+        return Err(error(
+            "appointments.same_time",
+            409,
+            "the series takes place at this time already",
+            "Pass another time. Title and place alone are written to the series itself.",
+            json!({ "from": from.key() }),
+        ));
+    }
     let organizer = first(&view, "organizer");
-    let mut apart = vec![];
+    let mut apart: Vec<(String, String, Map<String, Value>)> = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let m = host.get(&x)?;
         let key = attrs(&m, APPOINTMENT).and_then(|a| text(a, "originalStart"));
         // one can be frozen before its series, by a redaction
-        if let Some(k) = key.filter(|k| *k >= from.key().as_str())
+        if let (Some(k), Some(own)) = (key, attrs(&m, APPOINTMENT))
+            && k >= from.key().as_str()
             && !is_frozen(&m)
             && first(&m, "organizer") == organizer
         {
-            apart.push((x, k.to_string()));
+            // a new title or place reaches it, unless it had one of its own
+            let mut set = Map::new();
+            for t in ["title", "location"] {
+                if !params[t].is_null() && text(own, t) == text(old, t) {
+                    set.insert(t.into(), params[t].clone());
+                }
+            }
+            apart.push((x, k.to_string(), set));
         }
     }
     let (next, rule, moved) = times.retimed(&from, new, &times.skipped).ok_or_else(|| {
@@ -267,9 +284,10 @@ pub fn retime(host: &dyn Host, params: &Value) -> Result<Value, String> {
             set.insert("skipped".into(), json!(next.skipped));
         }
         let mut ops = vec![json!({ "op": "update", "id": id, "types": { APPOINTMENT: set } })];
-        for (x, k) in &apart {
-            if let Some(k) = moved.get(k) {
-                ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "originalStart": k } } }));
+        for (x, k, mut set) in apart {
+            if let Some(k) = moved.get(&k) {
+                set.insert("originalStart".into(), json!(k));
+                ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: set } }));
             }
         }
         host.order(&Value::Array(ops))?;
@@ -281,11 +299,12 @@ pub fn retime(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     let guests = guests_of(host, &view)?;
     let (a, mut ops) = new_appointment(host, v, &end(host, &view, "attendees")?, &guests)?;
-    for (x, k) in &apart {
-        if let Some(k) = moved.get(k) {
-            ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "originalStart": k } } }));
+    for (x, k, mut set) in apart {
+        if let Some(k) = moved.get(&k) {
+            set.insert("originalStart".into(), json!(k));
+            ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: set } }));
             ops.push(json!({ "op": "unlink", "id": x, "end": "changedFrom", "target": id }));
-            ops.push(link("appointments:Appointment.changedFrom", x, &a));
+            ops.push(link("appointments:Appointment.changedFrom", &x, &a));
         }
     }
     let out = host.order(&Value::Array(ops))?;
