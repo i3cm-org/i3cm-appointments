@@ -295,8 +295,8 @@ export function isFirst(i: Item, detail: Detail): boolean {
   return i.firstDay ? i.firstDay === detail.firstDay : new Date(i.start!).getTime() === new Date(detail.start!).getTime();
 }
 
-/** What a change of a series means: this occurrence, or the series. */
-export type Scope = "one" | "all";
+/** What a change of a series means: this occurrence, this one and all later ones, or the series. */
+export type Scope = "one" | "following" | "all";
 const APPOINTMENT = "appointments:Appointment";
 const GUEST = "appointments:Guest";
 
@@ -322,6 +322,10 @@ export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detai
   if (i.series && scope === "one") {
     if (!time) return undefined;
     return moved || Object.keys(texts).length ? { op: "changeOccurrence", params: { id: i.id, originalStart: i.occurrence, ...texts, ...time } } : null;
+  }
+  if (i.series && scope === "following") {
+    // without a new time nobody needs to answer again: the whole series takes the rest
+    return time && moved ? { op: "retimeSeries", params: { id: i.id, from: i.occurrence, ...texts, ...time } } : undefined;
   }
   // the time of a whole series stays: its form shows the time of one occurrence
   if (!i.series && !time) return undefined;

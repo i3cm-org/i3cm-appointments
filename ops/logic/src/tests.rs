@@ -1020,6 +1020,128 @@ fn ending_a_series_keeps_what_took_place() {
 }
 
 #[test]
+fn a_series_goes_on_at_another_time() {
+    let (k, [_, ben, ..]) = office();
+    let id = meet(
+        &k,
+        &[&ben],
+        json!({ "recurrence": "FREQ=DAILY;COUNT=6", "guests": [{ "name": "Guest" }] }),
+    );
+    let b = k.as_("ben");
+    b.call("respond", json!({ "id": id, "reply": "accepted" }))
+        .unwrap();
+    k.call(
+        "skipOccurrence",
+        json!({ "id": id, "start": "2027-01-08T09:00:00Z" }),
+    )
+    .unwrap();
+    let apart = k.call("changeOccurrence", json!({ "id": id, "originalStart": "2027-01-09T09:00:00Z", "start": "2027-01-09T15:00:00Z", "end": "2027-01-09T16:00:00Z" })).unwrap()["id"].as_str().unwrap().to_string();
+    let to = |from: &str, start: &str, end: &str| {
+        k.call(
+            "retimeSeries",
+            json!({ "id": id, "from": from, "start": start, "end": end, "title": "Later" }),
+        )
+    };
+    assert_eq!(
+        error_of(to(
+            "2027-01-07T09:00:00Z",
+            "2027-01-07T09:00:00Z",
+            "2027-01-07T10:00:00Z"
+        )),
+        "appointments.same_time"
+    );
+    assert_eq!(
+        error_of(to(
+            "2027-01-07T09:00:00Z",
+            "2027-01-08T13:00:00Z",
+            "2027-01-08T14:00:00Z"
+        )),
+        "appointments.other_day"
+    );
+    let out = to(
+        "2027-01-07T09:00:00Z",
+        "2027-01-07T13:00:00Z",
+        "2027-01-07T15:00:00Z",
+    )
+    .unwrap();
+    let new = out["id"].as_str().unwrap();
+    assert_ne!(new, id);
+    // six in all: two before, four from here on
+    assert_eq!(out["recurrence"], "FREQ=DAILY;COUNT=4");
+    let a = k.get(new).unwrap();
+    assert_eq!(
+        attrs(&a, APPOINTMENT).unwrap()["skipped"],
+        json!(["2027-01-08T13:00:00Z", "2027-01-09T13:00:00Z"])
+    );
+    assert_eq!(k.ends(new, "guests", 0, 9).unwrap().len(), 1);
+    let m = k.get(&apart).unwrap();
+    assert_eq!(first(&m, "changedFrom").as_deref(), Some(new));
+    assert_eq!(
+        attrs(&m, APPOINTMENT).unwrap()["originalStart"],
+        "2027-01-09T13:00:00Z"
+    );
+    assert_eq!(attrs(&m, APPOINTMENT).unwrap()["title"], "Later");
+    let items = b
+        .call("agendaData", json!({ "from": FROM, "to": TO }))
+        .unwrap()["items"]
+        .clone();
+    let seen: Vec<_> = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["start"].as_str().unwrap(), i["reply"].as_str()))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("2027-01-05T09:00:00Z", Some("accepted")),
+            ("2027-01-06T09:00:00Z", Some("accepted")),
+            ("2027-01-07T13:00:00Z", None),
+            ("2027-01-09T15:00:00Z", None),
+            ("2027-01-10T13:00:00Z", None)
+        ]
+    );
+}
+
+#[test]
+fn from_its_first_occurrence_on_the_series_itself_changes() {
+    let (k, [_, ben, ..]) = office();
+    // the end by a time of day would cut off the last one at a later time
+    let id = meet(
+        &k,
+        &[&ben],
+        json!({ "recurrence": "FREQ=DAILY;UNTIL=20270107T090000Z" }),
+    );
+    k.as_("ben")
+        .call("respond", json!({ "id": id, "reply": "accepted" }))
+        .unwrap();
+    k.call(
+        "skipOccurrence",
+        json!({ "id": id, "start": "2027-01-06T09:00:00Z" }),
+    )
+    .unwrap();
+    let out = k.call("retimeSeries", json!({ "id": id, "from": "2027-01-05T09:00:00Z", "start": "2027-01-05T13:00:00Z", "end": "2027-01-05T14:00:00Z" })).unwrap();
+    assert_eq!(
+        (out["id"].as_str().unwrap(), &out["recurrence"]),
+        (id.as_str(), &json!("FREQ=DAILY;UNTIL=20270107"))
+    );
+    let view = k.get(&id).unwrap();
+    let a = attrs(&view, APPOINTMENT).unwrap();
+    assert_eq!(
+        (&a["skipped"], &a["revision"], &a["seriesEnd"]),
+        (
+            &json!(["2027-01-06T13:00:00Z"]),
+            &json!(1),
+            &json!("2027-01-07T14:00:00Z")
+        )
+    );
+    assert_eq!(
+        error_of(k.as_("ben").call("retimeSeries", json!({ "id": id, "from": "2027-01-05T13:00:00Z", "start": "2027-01-05T15:00:00Z", "end": "2027-01-05T16:00:00Z" }))),
+        "appointments.not_organizer"
+    );
+}
+
+#[test]
 fn whoever_is_uninvited_is_free_again() {
     let (k, [_, ben, ..]) = office();
     let id = meet(&k, &[&ben], json!({}));

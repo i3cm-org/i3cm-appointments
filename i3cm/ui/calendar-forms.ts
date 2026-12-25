@@ -105,10 +105,10 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
   const calendars = [...(detail?.attendees ?? []).filter((a) => !list.some((c) => c.id === a.calendar))
     .map((a) => ({ id: a.calendar, name: a.name ?? desk.t(text("unnamed")) })), ...list];
 
-  /** The draft as the chosen scope takes it: a series keeps its time, one occurrence its attendees. */
+  /** The draft as the chosen scope takes it: a whole series keeps its time, anything less its attendees. */
   const effective = (): Draft => {
     if (!series) return d;
-    return scope === "one" ? { ...d, attendees: was.attendees, guests: was.guests } : { ...d, day: was.day, last: was.last, from: was.from, until: was.until };
+    return scope !== "all" ? { ...d, attendees: was.attendees, guests: was.guests } : { ...d, day: was.day, last: was.last, from: was.from, until: was.until };
   };
   /** Asks who is busy at the time of the draft; the newest question counts. */
   const check = async () => {
@@ -158,11 +158,12 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     .map((x) => `${x.name ?? desk.t(text("unnamed"))} (${desk.t(text(`state-${x.reply ?? "outstanding"}`))})`).join(", ");
   const guestNames = (detail?.guests ?? []).map((g) => (g.reply ? `${g.name} (${desk.t(text(`state-${g.reply}`))})` : g.name)).join(", ");
   const guestLine = el("p", { class: "appt-wide" }, `${desk.t(text("guests"))}: ${guestNames}`);
-  const anew = el("p", { class: "appt-wide appt-hint" }, desk.t(text("anew")));
+  const anew = el("p", { class: "appt-wide appt-hint" });
   const adapt = () => {
-    visible(time, !series || scope === "one");
-    visible(anew, series && scope === "one");
-    visible(guestLine, guestNames !== "" && series && scope === "one");
+    visible(time, !series || scope !== "all");
+    anew.replaceChildren(series && scope !== "all" ? desk.t(text(scope === "one" ? "anew" : "anew-following")) : "");
+    visible(anew, series && scope !== "all");
+    visible(guestLine, guestNames !== "" && series && scope !== "all");
     for (const box of [invited, guests.box]) visible(box, !series || scope === "all");
   };
   adapt();
@@ -171,6 +172,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
   const leftOut = () => {
     if (!series) return false;
     if (scope === "all") return [d.day !== was.day, d.last !== was.last, d.from !== was.from, d.until !== was.until].some(Boolean);
+    if (scope === "following" && (d.day !== was.day || (d.from === was.from && d.until === was.until && (d.last || d.day) === (was.last || was.day)))) return true;
     return d.attendees.length !== was.attendees.length || d.attendees.some((c) => !was.attendees.includes(c))
       || d.guests.length !== was.guests.length || d.guests.some((g) => !g.id);
   };
@@ -215,7 +217,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
   // what else keeps them busy at this time shows from the start
   if (item) void check();
   return el("div", { class: "appt-form", role: "group", tabindex: "-1", "aria-label": item ? `${desk.t(text("edit"))}: ${d.title}` : desk.t(text("new")) },
-    ...(series ? [select("scope", ["one", "all"], (v) => { scope = v as Scope; adapt(); void check(); })] : []),
+    ...(series ? [select("scope", ["one", ...(item?.start ? ["following"] : []), "all"], (v) => { scope = v as Scope; adapt(); void check(); })] : []),
     field("title", { type: "text", value: d.title || undefined, oninput: on((v) => (d.title = v.value)) }),
     field("location", { type: "text", value: d.location || undefined, oninput: on((v) => (d.location = v.value)) }),
     time, anew,

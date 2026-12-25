@@ -10,7 +10,8 @@ First version, a pre-release. Needs kernel 0.13.0-alpha.2 or later. The componen
 
 - Calendars of people and groups; whoever invites a group invites its members.
 - Appointments with attendees, answers, guests without an account, and series of which single occurrences
-  can be moved or left out. A new time makes earlier answers outstanding.
+  can be moved or left out. A series can go on at another time of day from one occurrence on. A new time
+  makes earlier answers outstanding.
 - Colleagues see when someone is busy, never why. Sharing a calendar shows what its owner organizes, not
   what they are invited to.
 - A calendar page with day, week and month, forms that name who is busy, copies, and the open tasks of the
@@ -23,7 +24,7 @@ First version, a pre-release. Needs kernel 0.13.0-alpha.2 or later. The componen
 Known limits:
 
 - Guests get no mail yet, nor does someone who is uninvited.
-- The time of a whole series is changed by ending it and starting a new one.
+- The weekday or the rule of a series is changed by ending it and starting a new one.
 - With the module `tasks` active, its own calendar stands in the menu as well.
 - In tenants with very many appointments `busyData` and the calendar page refuse periods with more than 2000
   candidates.
