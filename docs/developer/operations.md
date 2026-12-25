@@ -19,7 +19,17 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 on the request of a person, not of an agent or of other code.
 
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
-nobody else takes part, until it is frozen.
+nobody else takes part, until it is frozen. References protect their target: a series is deleted after the
+occurrences moved on their own (`object.referenced` until then), and an account or a group that has a calendar
+cannot be deleted; deactivate the account instead.
+
+The kernel's order operation `clone` copies an appointment, a series with its rule, into the own room of its
+organizer's calendar (`ownRoom` of the `appointments:Calendar`); in another calendar's own room it is refused with
+`appointments.not_organizer`. The clone has the same attendees and guests, without any answer. The clone of an
+occurrence moved on its own no longer belongs to the series, and the clone of a frozen appointment is open.
+Calendars and reminders cannot be cloned. A clone refers to its original (`clonedFrom`), which can be deleted only
+once the clone is gone or that link is removed. A task about an appointment (`concerns`) keeps it from being deleted
+in the same way.
 
 `freezePast` runs as the schedule of the module, once an hour, a portion each time; the operation cannot
 be called otherwise. It freezes appointments whose last occurrence ended more than `freezeAfterDays` days ago (90

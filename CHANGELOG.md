@@ -16,6 +16,7 @@ First version, a pre-release. Needs kernel 0.13.0-alpha.3 or later. The componen
   what they are invited to.
 - A calendar page with day, week and month, forms that name who is busy, copies, and the open tasks of the
   module `tasks` on the day they are due.
+- The kernel's `clone` copies an appointment with its attendees and guests, without their answers.
 - Reminders by mail through the module `mail` (0.16.0-alpha.1 or later), once the administration has set up a
   mailbox for them.
 - Appointments are frozen 90 days after their last occurrence, unless configured otherwise. This is on from

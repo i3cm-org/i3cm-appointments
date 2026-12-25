@@ -1,4 +1,4 @@
-import { ns, indexed, partOf, noFreeze, Ref, Text, DateTime, LocalDate, Int, Enum, Formatted, Recurrence } from "@i3cm/lib";
+import { ns, indexed, partOf, noFreeze, noClone, notClonable, Ref, Text, DateTime, LocalDate, Int, Enum, Formatted, Recurrence } from "@i3cm/lib";
 import { Carrier, ModuleConfig, Room } from "@i3cm/base";
 
 /**
@@ -10,6 +10,7 @@ import { Carrier, ModuleConfig, Room } from "@i3cm/base";
  */
 @ns("appointments")
 @noFreeze
+@notClonable
 export class Calendar {
   /** The name shown to others: the person or group. */
   @indexed name!: string;
@@ -28,6 +29,9 @@ export class Calendar {
  * (both inclusive), never both. A series is one appointment with a `recurrence`; its occurrences are
  * computed in `zone`, so that 10 o'clock stays 10 o'clock when summer time starts. The names follow
  * iCalendar (RFC 5545).
+ *
+ * A clone is a new appointment with the same attendees and guests, none of whom has answered yet.
+ * What the module counts starts anew, and the clone of an occurrence moved on its own stands alone.
  */
 @ns("appointments")
 export class Appointment {
@@ -45,18 +49,18 @@ export class Appointment {
   /** The appointment keeps nobody busy. */
   free?: boolean;
   /** Counts the changes of its time; written by the module only. Answers given to an earlier revision are outstanding again. */
-  revision?: Int;
+  @noClone revision?: Int;
   recurrence?: Recurrence;
   /** When the last occurrence of a series with an end is over; written by the module only. */
-  @indexed seriesEnd?: DateTime;
+  @indexed @noClone seriesEnd?: DateTime;
   /** When someone last wrote the time of the existing appointment; written by the module only. */
-  @indexed timeChangedAt?: DateTime;
+  @indexed @noClone timeChangedAt?: DateTime;
   /** Starts of occurrences left out: RFC 3339 in UTC, or `YYYY-MM-DD` in an all-day series. */
   skipped?: string[];
   /** The start this appointment had in its series, in the form of `skipped`. */
-  originalStart?: string;
+  @noClone originalStart?: string;
   /** On an occurrence moved on its own: the series it belongs to. */
-  changedFrom?: Ref<Appointment, "changedOccurrences">;
+  @noClone changedFrom?: Ref<Appointment, "changedOccurrences">;
   organizer!: Ref<Calendar, "organized">;
   attendees!: Ref<Calendar, "invitations">[];
   /**
@@ -69,9 +73,11 @@ export class Appointment {
 
 /**
  * What an attendee answered. Written only by the module (operation `respond`), so that nobody
- * answers for someone else. It counts for the appointment's `revision` it names.
+ * answers for someone else. It counts for the appointment's `revision` it names. A clone of the
+ * appointment leaves it out.
  */
 @ns("appointments")
+@notClonable
 export class Answer {
   @partOf appointment!: Ref<Appointment, "answers">;
   calendar!: Ref<Calendar, "givenAnswers">;
@@ -90,10 +96,10 @@ export class Guest {
   @partOf visit!: Ref<Appointment, "guests">;
   name!: string;
   email?: Formatted<"email">;
-  reply?: Enum<"accepted" | "tentative" | "declined">;
-  repliedAt?: DateTime;
+  @noClone reply?: Enum<"accepted" | "tentative" | "declined">;
+  @noClone repliedAt?: DateTime;
   /** The revision of the appointment the reply was given to. */
-  revision?: Int;
+  @noClone revision?: Int;
 }
 
 /**
@@ -103,6 +109,7 @@ export class Guest {
  */
 @ns("appointments")
 @noFreeze
+@notClonable
 export class Reminder {
   calendar!: Ref<Calendar, "reminder", "0..1">;
   minutes!: Int;
