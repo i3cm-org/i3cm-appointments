@@ -24,7 +24,7 @@ export class CalendarElement extends I3cmElement {
   anchor: Date = new Date();
   private own: string | null = null;
   private seq = 0;
-  /** The form that is open: `add`, `settings` or the id of an appointment. */
+  /** The form that is open: `add`, `settings`, or the id of an appointment with its occurrence. */
   private formOpen: string | null = null;
   /** Counts the forms, so that one closed meanwhile neither closes nor redraws the next. */
   private formNo = 0;
@@ -160,7 +160,12 @@ export class CalendarElement extends I3cmElement {
     const show = (date: Date) => {
       this.anchor = date;
       this.view = "day";
-      void this.refresh().then(() => (this.controls.day as { focus?: () => void }).focus?.());
+      const drawn = this.refresh(), mine = this.seq;
+      void drawn.then(() => {
+        // the date pressed is gone with the grid; whoever went on elsewhere keeps the focus
+        const at = document.activeElement;
+        if (mine === this.seq && (!at || at === document.body || !at.isConnected)) (this.controls.day as { focus?: () => void }).focus?.();
+      });
     };
     // the heading of a single day names it already
     const head = single ? [] : days.slice(0, 7).map((d) => el("div", { class: "appt-weekday", "aria-hidden": "true" }, weekday.format(new Date(`${d}T12:00:00`))));
@@ -228,7 +233,7 @@ export class CalendarElement extends I3cmElement {
   }
 
   private edit(i: Item): Promise<void> {
-    return this.open(i.id, async (desk) => {
+    return this.open(`${i.id} ${i.occurrence}`, async (desk) => {
       const [detail, { calendars, truncated }] = await Promise.all([
         op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
       return appointmentForm(desk, draftOf(i, detail), calendars, truncated, { item: i, detail });
@@ -267,7 +272,7 @@ export class CalendarElement extends I3cmElement {
     this.formBox.replaceChildren();
     this.notes.replaceChildren();
     const back = from === "settings" ? this.controls.settings
-      : from === "add" ? this.controls.add : this.body.querySelector<HTMLElement>(`[data-id="${from}"] a`) ?? this.controls.add;
+      : from === "add" ? this.controls.add : this.body.querySelector<HTMLElement>(`[data-id="${from?.split(" ")[0]}"] a`) ?? this.controls.add;
     (back as { focus?: () => void }).focus?.();
   }
 }

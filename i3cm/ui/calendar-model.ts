@@ -79,12 +79,25 @@ export function byDay(items: Item[], days: string[]): Map<string, Item[]> {
   return m;
 }
 
-/** Runs an operation or data source of the module. */
+/** The write whose answer is still missing. The same write sent again keeps its key, so that the
+ *  server does not write twice when only the answer got lost. */
+let pending: { what: string; key: string } | null = null;
+
+async function post(api: Fetch, path: string, content: object, writes: boolean): Promise<unknown> {
+  const body = JSON.stringify(content), what = `${path} ${body}`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (writes) {
+    if (pending?.what !== what) pending = { what, key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}` };
+    headers["Idempotency-Key"] = pending.key;
+  }
+  const r = await (await api(path, { method: "POST", headers, body })).json();
+  if (writes && pending?.what === what) pending = null;
+  return r;
+}
+
+/** Runs an operation or data source (`…Data`) of the module. */
 export async function op<T>(api: Fetch, name: string, params: object): Promise<T> {
-  const r = await api(`/v1/modules/appointments/ops/${name}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
-  });
-  return (await r.json()) as T;
+  return (await post(api, `/v1/modules/appointments/ops/${name}`, params, !name.endsWith("Data"))) as T;
 }
 
 /** The caller's occurrences between two midnights, and its calendar (`null` before it opened one). */
@@ -252,9 +265,15 @@ export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detai
   for (const c of was.attendees) if (!d.attendees.includes(c)) order.push({ op: "unlink", id: i.id, end: "attendees", target: c });
   for (const c of d.attendees) if (!was.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: i.id, to: c });
   const kept = new Set(d.guests.map((g) => g.id));
-  const gone = was.guests.filter((g) => !kept.has(g.id));
-  const added = d.guests.filter((g) => !g.id);
   const alike = (g: GuestEntry) => (x: { name: string; email: string | null }) => x.name === g.name && (x.email ?? "") === g.email;
+  /** Takes one alike guest out of the list, if there is one. */
+  const take = <T extends { name: string; email: string | null }>(list: T[], g: GuestEntry): T | undefined => {
+    const n = list.findIndex(alike(g));
+    return n < 0 ? undefined : list.splice(n, 1)[0];
+  };
+  const gone = was.guests.filter((g) => !kept.has(g.id));
+  // removed and typed again: the guest stays, with the reply
+  const added = d.guests.filter((g) => !g.id && !take(gone, g));
   const welcome = (to: string, guests: GuestEntry[]) => {
     for (const g of guests) {
       const ref = `guest${order.length}`;
@@ -270,11 +289,12 @@ export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detai
     if (Object.keys(own).length) order.push({ op: "update", id: m.id, types: { [APPOINTMENT]: own } });
     for (const c of was.attendees) if (!d.attendees.includes(c) && m.attendees.includes(c)) order.push({ op: "unlink", id: m.id, end: "attendees", target: c });
     for (const c of d.attendees) if (!was.attendees.includes(c) && !m.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: m.id, to: c });
+    const there = [...m.guests];
     for (const g of gone) {
-      const same = m.guests.find(alike(g));
+      const same = take(there, g);
       if (same) order.push({ op: "delete", id: same.id });
     }
-    welcome(m.id, added.filter((g) => !m.guests.some(alike(g))));
+    welcome(m.id, added.filter((g) => !take(there, g)));
   }
   return order.length ? { order } : null;
 }
@@ -293,7 +313,7 @@ export function cancelling(ids: string[]): object[] {
 
 /** Writes several operations as one order: all of them or none. */
 export async function order(api: Fetch, ops: object[]): Promise<void> {
-  await api("/v1/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops }) });
+  await post(api, "/v1/orders", { ops }, true);
 }
 
 /** What `settingsData` tells; `groupsWithout` is `null` for whoever opens no calendars for others. */

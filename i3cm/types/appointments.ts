@@ -82,7 +82,7 @@ export class Answer {
   comment?: string;
 }
 
-/** An attendee without an account, invited by mail. The answer is written by the module only. */
+/** An attendee without an account, recorded with name and mail address. The answer is written by the module only. */
 @ns("appointments")
 export class Guest {
   @partOf visit!: Ref<Appointment, "guests">;

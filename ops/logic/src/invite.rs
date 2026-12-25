@@ -16,6 +16,19 @@ pub fn revision(a: &Map<String, Value>) -> i64 {
     a.get("revision").and_then(Value::as_i64).unwrap_or(0)
 }
 
+fn limit(participants: usize) -> Result<(), String> {
+    if participants <= MAX_ATTENDEES {
+        return Ok(());
+    }
+    Err(error(
+        "appointments.too_many_attendees",
+        400,
+        "too many attendees",
+        "Invite a group: open a calendar for it.",
+        json!({ "max": MAX_ATTENDEES }),
+    ))
+}
+
 /// Operations for a new appointment in the caller's own calendar.
 fn new_appointment(
     host: &dyn Host,
@@ -23,15 +36,7 @@ fn new_appointment(
     attendees: &[String],
     guests: &[(String, Option<String>)],
 ) -> Result<(String, Vec<Value>), String> {
-    if attendees.len() + guests.len() > MAX_ATTENDEES {
-        return Err(error(
-            "appointments.too_many_attendees",
-            400,
-            "too many attendees",
-            "Invite a group: open a calendar for it.",
-            json!({ "max": MAX_ATTENDEES }),
-        ));
-    }
+    limit(attendees.len() + guests.len())?;
     let own = calendar::own(host)?;
     let own_id = own["id"].as_str().unwrap_or_default();
     let room = calendar::room(&own, "ownRoom")?;
@@ -445,7 +450,9 @@ pub fn check(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 json!({}),
             ));
         }
-        if end(host, &view, "attendees")?.contains(&organizer) {
+        let attendees = end(host, &view, "attendees")?;
+        limit(attendees.len() + end(host, &view, "guests")?.len())?;
+        if attendees.contains(&organizer) {
             return Err(error(
                 "appointments.organizer_invited",
                 409,

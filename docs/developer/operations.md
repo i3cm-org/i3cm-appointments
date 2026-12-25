@@ -7,7 +7,7 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 | `openCalendar` | — | opens the caller's calendar under the name of the person; again, it changes nothing |
 | `openCalendarFor` | `owner` (account or group), `name`? | the same for others, with the profile `appointments:admin` |
 | `shareCalendar`, `unshareCalendar` | `with` (a calendar) | lets its owner read what the caller organizes, or ends that |
-| `schedule` | `title`, a time, `attendees`?, `guests`? (`[{name, email?}]`), `description`?, `location`?, `zone`?, `recurrence`?, `concerns`?, `free`?, `tentative`? | creates an appointment in the caller's calendar; at most 200 participants |
+| `schedule` | `title`, a time, `attendees`?, `guests`? (`[{name, email?}]`), `description`?, `location`?, `zone`?, `recurrence`?, `concerns`?, `free`?, `tentative`? | creates an appointment in the caller's calendar; at most 200 participants, also when some are added later |
 | `skipOccurrence` | `id`, `start` | leaves out one occurrence of a series |
 | `changeOccurrence` | `id`, `originalStart`, the new time, `title`?, `description`?, `location`? | moves one occurrence; everyone answers it anew |
 | `endSeries` | `id`, `from` (a day or a time after the first occurrence) | ends the series before it and cancels the occurrences from then on that were moved on their own |

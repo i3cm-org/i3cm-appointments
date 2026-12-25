@@ -41,13 +41,16 @@ function people(desk: Desk, calendars: CalendarName[], ticked: string[], onchang
 }
 
 /** Guests without an account: who stands there, and fields for one more. `typed` takes in what stands
- *  in the fields, so that saving does not lose a guest nobody clicked in. */
-function visitors(desk: Desk, d: Draft, notes: Map<string, Reply | null>): { box: HTMLElement; typed(): void } {
+ *  in the fields, so that saving does not lose a guest nobody clicked in; `false` when the address is
+ *  none. */
+function visitors(desk: Desk, d: Draft, notes: Map<string, Reply | null>, adding: boolean): { box: HTMLElement; typed(): boolean } {
   const list = el("ul", { class: "appt-guests" });
   const input = (key: string, type: string) => el("input", { type, "data-field": key }) as HTMLInputElement;
   const name = input("guest-name", "text"), email = input("guest-email", "email");
+  const wrong = el("p", { class: "appt-wide appt-error", role: "alert" });
   const row = (g: GuestEntry) => {
-    const reply = g.id ? ` (${desk.t(text(`state-${notes.get(g.id) ?? "outstanding"}`))})` : "";
+    const answer = g.id && notes.get(g.id);
+    const reply = answer ? ` (${desk.t(text(`state-${answer}`))})` : "";
     const who = g.email && g.email !== g.name ? `${g.name}, ${g.email}` : g.name;
     return el("li", {}, `${who}${reply} `, desk.button(desk.t(text("guest-remove")), () => {
       d.guests = d.guests.filter((x) => x !== g);
@@ -58,17 +61,21 @@ function visitors(desk: Desk, d: Draft, notes: Map<string, Reply | null>): { box
   const draw = () => { list.replaceChildren(...d.guests.map(row)); visible(list, d.guests.length > 0); };
   const typed = () => {
     const g = guestOf(name.value ?? "", email.value ?? "");
-    if (!g) return;
+    const valid = !g?.email || email.validity?.valid !== false;
+    wrong.replaceChildren(valid ? "" : desk.t(text("guest-bad-email")));
+    if (!valid) (email as { focus?: () => void }).focus?.();
+    if (!g || !valid) return valid;
     d.guests = [...d.guests, g];
     name.value = email.value = "";
     draw();
+    return true;
   };
   draw();
   const label = (key: string, field: HTMLElement) => el("label", { class: "appt-field" }, desk.t(text(`field-${key}`)), field);
   const box = el("div", { class: "appt-fields appt-wide", role: "group", "aria-label": desk.t(text("guests")) },
-    list, label("guest-name", name), label("guest-email", email),
-    desk.button(desk.t(text("guest-add")), () => { typed(); (name as { focus?: () => void }).focus?.(); }),
-    el("p", { class: "appt-wide appt-hint" }, desk.t(text("guests-hint"))));
+    list, ...(adding ? [label("guest-name", name), label("guest-email", email),
+      desk.button(desk.t(text("guest-add")), () => { if (typed()) (name as { focus?: () => void }).focus?.(); }),
+      wrong, el("p", { class: "appt-wide appt-hint" }, desk.t(text("guests-hint")))] : []));
   return { box, typed };
 }
 
@@ -144,21 +151,32 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
   const replies = new Map((detail?.attendees ?? []).filter((a) => !a.group).map((a) => [a.calendar, a.reply] as const));
   const invited = el("div", { class: "appt-fields appt-wide" },
     people(desk, calendars, d.attendees, (ids) => { d.attendees = ids; void check(); }, replies));
-  const guests = visitors(desk, d, new Map((detail?.guests ?? []).map((g) => [g.id, g.reply] as const)));
+  const guests = visitors(desk, d, new Map((detail?.guests ?? []).map((g) => [g.id, g.reply] as const)), !detail || detail.room !== null);
   const others = (detail?.throughGroups ?? [])
     .map((x) => `${x.name ?? desk.t(text("unnamed"))} (${desk.t(text(`state-${x.reply ?? "outstanding"}`))})`).join(", ");
+  const guestNames = (detail?.guests ?? []).map((g) => (g.reply ? `${g.name} (${desk.t(text(`state-${g.reply}`))})` : g.name)).join(", ");
+  const guestLine = el("p", { class: "appt-wide" }, `${desk.t(text("guests"))}: ${guestNames}`);
   const anew = el("p", { class: "appt-wide appt-hint" }, desk.t(text("anew")));
   const adapt = () => {
     visible(time, !series || scope === "one");
     visible(anew, series && scope === "one");
+    visible(guestLine, guestNames !== "" && series && scope === "one");
     for (const box of [invited, guests.box]) visible(box, !series || scope === "all");
   };
   adapt();
 
+  /** Whether the draft holds a change that the chosen scope would leave out. */
+  const leftOut = () => {
+    if (!series) return false;
+    if (scope === "all") return [d.day !== was.day, d.last !== was.last, d.from !== was.from, d.until !== was.until].some(Boolean);
+    return d.attendees.length !== was.attendees.length || d.attendees.some((c) => !was.attendees.includes(c))
+      || d.guests.length !== was.guests.length || d.guests.some((g) => !g.id);
+  };
   const save = async () => {
-    if (!series || scope === "all") guests.typed();
+    if (!guests.typed()) return;
     const now = effective();
     const done = await desk.write(async () => {
+      if (leftOut()) throw new Error(desk.t(text(`left-out-${scope}`)));
       const incomplete = () => new Error(desk.t(text(exists(now) ? "incomplete" : "no-such-time")));
       if (item) {
         const c = change(item, was, now, scope, detail?.moved, detail?.room);
@@ -200,7 +218,7 @@ export function appointmentForm(desk: Desk, d: Draft, list: CalendarName[], trun
     field("location", { type: "text", value: d.location || undefined, oninput: on((v) => (d.location = v.value)) }),
     time, anew,
     ...(item ? [] : [select("repeat", ["", "DAILY", "WEEKLY", "MONTHLY"], (v) => (d.repeat = v as Draft["repeat"]))]),
-    invited, guests.box,
+    invited, guests.box, guestLine,
     ...(truncated ? [el("p", { class: "appt-hint" }, desk.t(text("truncated")))] : []),
     ...(others ? [el("p", { class: "appt-wide" }, `${desk.t(text("others"))} ${others}`)] : []),
     status, box);

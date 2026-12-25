@@ -9,7 +9,7 @@ const ui = process.env.I3CM_FRAME_UI;
 if (!ui) throw new Error("set I3CM_FRAME_UI to the frame's ui/ directory");
 const { installDom, settle } = await import(pathToFileURL(path.join(ui, "lib", "testing.js")).href);
 installDom();
-const { busyDuring, byDay, change, clashes, daysOf, draftOf, exists, guestOf, isFirst, keepLength, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
+const { busyDuring, byDay, change, clashes, daysOf, draftOf, exists, guestOf, isFirst, keepLength, op, range, request, shift } = await import("../../i3cm/ui/calendar-model.ts");
 
 const item = (x) => ({ id: "a", title: "Site meeting", status: "confirmed", series: false, organizes: false, invited: true, outstanding: true, reply: null, occurrence: "", ...x });
 
@@ -366,4 +366,62 @@ test("a guest still in the fields is saved as well", async () => {
   press(named(c, "appointments-calendar-save"));
   await rest();
   assert.deepEqual(calls.find(([n]) => n === "schedule")[1].guests, [{ name: "Mr Yilmaz" }, { name: "z@example.org", email: "z@example.org" }]);
+});
+
+test("a guest removed and typed again stays, and alike guests are taken one by one", () => {
+  const y = (id) => ({ id, name: "Y", email: null, reply: null });
+  const i = mine({ series: true });
+  const moved = (guests) => [{ id: "m", title: "Site meeting", location: null, attendees: ["b"], guests }];
+  const one = draftOf(i, detail({ series: true, guests: [y("g")] }));
+  assert.equal(change(i, one, { ...one, guests: [{ name: "Y", email: "" }] }, "all", moved([y("h")]), "r"), null);
+  const two = draftOf(i, detail({ series: true, guests: [y("g"), y("k")] }));
+  assert.deepEqual(change(i, two, { ...two, guests: [] }, "all", moved([y("h")]), "r").order.map((o) => o.id), ["g", "k", "h"]);
+});
+
+test("a write repeated after a lost answer keeps its key, the next one gets a new one", async () => {
+  const keys = [];
+  let lost = true;
+  const api = async (_, init) => { keys.push(init.headers["Idempotency-Key"]); if (lost) throw new Error("network"); return { json: async () => ({}) }; };
+  await assert.rejects(op(api, "schedule", { title: "x" }));
+  lost = false;
+  await op(api, "schedule", { title: "x" });
+  await op(api, "schedule", { title: "x" });
+  await op(api, "agendaData", {});
+  assert.ok(keys[0]);
+  assert.equal(keys[0], keys[1]);
+  assert.notEqual(keys[1], keys[2]);
+  assert.equal(keys[3], undefined);
+});
+
+test("a change the chosen scope leaves out is not dropped silently, and another occurrence is another form", async () => {
+  const at = (n) => mine({ series: true, occurrence: `2027-01-0${n}T09:00:00Z`, start: `2027-01-0${n}T09:00:00Z`, end: `2027-01-0${n}T10:00:00Z` });
+  const { c, calls, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [at(5), at(6)] }), objects: people,
+    appointmentData: () => detail({ series: true, room: "r" }), busyData: () => ({ calendars: [] }), changeOccurrence: () => ({}), orders: () => ({}),
+  });
+  const edits = () => buttons(c).filter((b) => words(b) === "appointments-calendar-edit");
+  press(edits()[0]);
+  await rest();
+  enter(c, "scope", { value: "all" });
+  enter(c, "c", { checked: true });
+  enter(c, "scope", { value: "one" });
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  assert.match(words(c), /left-out-one/);
+  assert.equal(calls.some(([n]) => n === "changeOccurrence" || n === "orders"), false);
+  press(edits()[1]);
+  await rest();
+  assert.match(words(c), /calendar-one-form/);
+});
+
+test("a wrong address keeps the form open", async () => {
+  const { c, calls, rest } = await setup({ agendaData: () => ({ calendar: "me", items: [] }), objects: people, schedule: () => ({ id: "n" }) });
+  press(named(c, "appointments-calendar-new"));
+  await rest();
+  enter(c, "title", { value: "Talk" }, "input");
+  Object.assign(field(c, "guest-email"), { value: "nobody", validity: { valid: false } });
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  assert.match(words(c), /guest-bad-email/);
+  assert.equal(calls.some(([n]) => n === "schedule"), false);
 });

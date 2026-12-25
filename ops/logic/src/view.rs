@@ -221,7 +221,8 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
 fn guests_of(host: &dyn Host, view: &Value, a: &Map<String, Value>) -> Result<Vec<Value>, String> {
     let mut out = vec![];
     for id in end(host, view, "guests")? {
-        if let Some(g) = attrs(&host.get(&id)?, GUEST) {
+        let Ok(v) = host.get(&id) else { continue };
+        if let Some(g) = attrs(&v, GUEST) {
             let reply = text(g, "reply").filter(|_| revision(g) == revision(a));
             out.push(json!({ "id": id, "name": text(g, "name"), "email": text(g, "email"), "reply": reply }));
         }
@@ -260,6 +261,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .map(|(c, r)| row(c, Some(r.clone())))
         .collect();
     let guests = guests_of(host, &view, a)?;
+    let may_change = host.may(id, "write")?;
     // the occurrences moved on their own that still stand: what is done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {
@@ -272,11 +274,10 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         {
             moved.push(json!({
                 "id": x, "title": text(m, "title"), "location": text(m, "location"),
-                "attendees": end(host, &v, "attendees")?, "guests": guests_of(host, &v, m)?,
+                "attendees": end(host, &v, "attendees")?, "guests": if may_change { guests_of(host, &v, m)? } else { vec![] },
             }));
         }
     }
-    let may_change = host.may(id, "write")?;
     // where whoever changes the appointment creates a further guest
     let room = match first(&view, "organizer") {
         Some(c) if may_change => first(&host.get(&c)?, "ownRoom"),
