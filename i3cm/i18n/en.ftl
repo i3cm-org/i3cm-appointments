@@ -181,3 +181,7 @@ appointments-calendar-remind-hint = For all-day appointments the time counts fro
 appointments-calendar-remind-off = No reminders go out yet: the administration has not set up a mailbox that can send them.
 appointments-calendar-remind-no-address = Your account has no mail address a reminder could go to.
 appointments-calendar-remind-problem = The last reminder could not be sent. Please check the mail address of your account.
+appointments-calendar-due = Due
+appointments-calendar-deadline = Deadline
+appointments-calendar-due-unknown = Tasks that are due could not be loaded.
+appointments-calendar-due-truncated = More tasks are due in this period than the calendar shows.

@@ -1,7 +1,7 @@
 // The data behind the calendar page, without DOM. Everything comes from the module's data sources
 // with the caller's rights.
 
-import { fetchAll } from "@i3cm/ui";
+import { fetchAll, loadBatches } from "@i3cm/ui";
 
 /** The caller's authenticated fetch (the frame's `api`): resolves with the response, rejects on errors. */
 export type Fetch = (path: string, init?: RequestInit) => Promise<{ json(): Promise<unknown> }>;
@@ -105,6 +105,41 @@ export async function op<T>(api: Fetch, name: string, params: object): Promise<T
 /** The caller's occurrences between two midnights, and its calendar (`null` before it opened one). */
 export function agenda(api: Fetch, from: Date, to: Date): Promise<{ calendar: string | null; items: Item[] }> {
   return op(api, "agendaData", { from: from.toISOString(), to: to.toISOString(), cancelled: true });
+}
+
+/** An open task of the module `tasks` the caller or a group of theirs is to do, on the day it is due. */
+export interface Due {
+  id: string;
+  title: string;
+  day: string;
+  /** When it is due, for a task with a time. */
+  at?: string;
+  /** The task carries a deadline (`tasks:Deadline`), not just a date. */
+  deadline: boolean;
+}
+
+/** Tasks read for one view. */
+const MOST_TASKS = 500;
+
+/** What is due between two midnights, by local day: first whole days, then by time and title.
+ *  `truncated`: there is more than the calendar reads. */
+export async function dues(api: Fetch, from: Date, to: Date): Promise<{ items: Map<string, Due[]>; truncated: boolean }> {
+  const where = `@tasks:open and assignees = %me and ((due >= '${from.toISOString()}' and due < '${to.toISOString()}') or (dueDate >= '${dayKey(from)}' and dueDate < '${dayKey(to)}'))`;
+  const rows = (await (await api(`/v1/types/tasks%3ATask/objects?${new URLSearchParams({ where, limit: String(MOST_TASKS) })}`)).json()) as { id: string }[];
+  const objects = rows.length ? await loadBatches(api as Parameters<typeof loadBatches>[0], rows.map((r) => r.id)) : [];
+  const items = new Map<string, Due[]>();
+  for (const o of objects as { id: string; parts: { type: string; attributes: Record<string, string | null> }[] }[]) {
+    const t = o.parts.find((p) => p.type === "tasks:Task")?.attributes;
+    const day = t?.dueDate ?? (t?.due ? dayKey(new Date(t.due)) : undefined);
+    if (!t || !day) continue;
+    // older tasks for a day carry a time as well, which nobody chose
+    const at = t.dueDate ? null : t.due;
+    const list = items.get(day) ?? [];
+    list.push({ id: o.id, title: t.subject ?? "–", day, ...(at ? { at } : {}), deadline: o.parts.some((p) => p.type === "tasks:Deadline") });
+    items.set(day, list);
+  }
+  for (const list of items.values()) list.sort((a, b) => (a.at ? Date.parse(a.at) : 0) - (b.at ? Date.parse(b.at) : 0) || a.title.localeCompare(b.title));
+  return { items, truncated: rows.length === MOST_TASKS };
 }
 
 /** The calendars of the directory, by name, without the caller's own. */
