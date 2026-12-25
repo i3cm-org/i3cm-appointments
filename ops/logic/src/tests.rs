@@ -35,6 +35,8 @@ struct World {
     /// Seconds passed since the start, and how many each page of appointments takes.
     clock: i64,
     slow: i64,
+    /// Seconds reading the reminders takes.
+    before: i64,
     /// Entries on a page, 500 if 0; ids then spread like those of the kernel.
     page: usize,
     /// Mails handed to the module `mail`.
@@ -330,6 +332,9 @@ impl Host for K {
         let mut w = self.w.borrow_mut();
         if t == APPOINTMENT {
             w.clock += w.slow;
+        }
+        if t == REMINDER {
+            w.clock += w.before;
         }
         let page = if w.page > 0 { w.page } else { 500 };
         let next = (items.len() > page).then(|| items[page - 1]["id"].clone());
@@ -2057,7 +2062,8 @@ fn a_page_that_took_long_is_used_all_the_same() {
     remind(&k, "anna", 60);
     meet(&k, &[], from_to("12:30", "13:00"));
     // longer than reading and working out may take together
-    k.w.borrow_mut().slow = 7;
+    k.w.borrow_mut().slow = 4;
+    k.w.borrow_mut().before = 3;
     assert_eq!(run_due(&k).0["sent"], 1);
 }
 

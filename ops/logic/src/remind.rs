@@ -242,8 +242,10 @@ impl Run<'_> {
         let mut after = json!(from);
         let mut round = false;
         let mut cut = false;
+        let mut read = false;
         'pages: loop {
-            if self.spent() >= READ {
+            // the first page always: what came before may have taken long already
+            if read && self.spent() >= READ {
                 cut = true;
                 break;
             }
@@ -252,6 +254,7 @@ impl Run<'_> {
                 f["after"] = after;
             }
             let page = self.sys.query(APPOINTMENT, &f)?;
+            read = true;
             // a page read is used, however long it took: else a slow run would never get anywhere
             let until = GATHER.max(self.spent() + 1);
             for view in page["items"].as_array().into_iter().flatten() {
