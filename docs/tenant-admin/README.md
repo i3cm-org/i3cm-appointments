@@ -3,7 +3,8 @@
 1. Assign `appointments:member` to everyone who works with appointments, best through a group. It lets
    them see whose calendars there are.
 2. Everyone opens their calendar once (`openCalendar`). Someone with the profile `appointments:admin`
-   can do it for others, and for groups.
+   can do it for others, and for groups: groups without a calendar are listed under *Settings* on the
+   calendar page.
 
 | Profile | For | Gives |
 |---|---|---|
