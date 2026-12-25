@@ -59,6 +59,8 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "guardDelete" => invite::guard_delete(host, params),
         "busyData" => view::busy(host, params),
         "agendaData" => view::agenda(host, params),
+        "appointmentData" => view::appointment(host, params),
+        "settingsData" => calendar::settings(host),
         "calendarFileData" => ics::file(host, params),
         other => Err(error(
             "appointments.unknown_operation",

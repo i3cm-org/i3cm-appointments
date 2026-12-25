@@ -1,5 +1,6 @@
 import { I3cmElement, el } from "@i3cm/ui";
-import { agenda, busyDuring, byDay, dayKey, daysOf, directory, exists, op, range, request, shift, type CalendarName, type Draft, type Item, type Reply, type View } from "./calendar-model.ts";
+import { appointmentForm, settingsForm, type Desk } from "./calendar-forms.ts";
+import { agenda, byDay, dayKey, daysOf, directory, draftOf, op, range, shift, type Detail, type Draft, type Item, type Reply, type Settings, type View } from "./calendar-model.ts";
 
 /** Where a click on an entry goes: the object in the built-in view `_id`. */
 export function objectAddress(id: string): string {
@@ -10,7 +11,8 @@ const REPLIES: Reply[] = ["accepted", "tentative", "declined"];
 
 /**
  * `<appointments-calendar>`: the caller's appointments as a month or a week, with answers to open
- * invitations and a form for a new appointment that shows who is busy. Without a calendar it offers
+ * invitations, a form for new appointments and for those the caller organizes, and the settings of
+ * the calendar. Without a calendar it offers
  * to open one. The attribute `view="month"` starts with the month; the week is the default.
  *
  * The toolbar, the notes, the form and the grid are four nodes that stay; drawing anew replaces the
@@ -19,14 +21,15 @@ const REPLIES: Reply[] = ["accepted", "tentative", "declined"];
 export class CalendarElement extends I3cmElement {
   view: View = "week";
   anchor: Date = new Date();
-  draft: Draft | null = null;
   private own: string | null = null;
   private seq = 0;
-  private asked = 0;
+  private formOpen = false;
+  /** The appointment whose form is open, empty for the others. */
+  private cameFrom = "";
   private working = false;
   private bar: HTMLElement | null = null;
   private heading!: HTMLElement;
-  private controls!: Record<"back" | "on" | View | "add", HTMLElement>;
+  private controls!: Record<"back" | "on" | View | "add" | "settings", HTMLElement>;
   private notes!: HTMLElement;
   private formBox!: HTMLElement;
   private body!: HTMLElement;
@@ -50,11 +53,12 @@ export class CalendarElement extends I3cmElement {
       week: button(this.t("appointments-calendar-week"), go(() => (this.view = "week"))),
       month: button(this.t("appointments-calendar-month"), go(() => (this.view = "month"))),
       add: this.button(this.t("appointments-calendar-new"), () => void this.act(() => this.begin()), true),
+      settings: button(this.t("appointments-calendar-settings"), () => void this.act(() => this.open(() => this.settings(), ""))),
     };
     this.heading = el("strong", { class: "appt-title", "aria-live": "polite" });
-    const { back, on, week, month, add } = this.controls;
+    const { back, on, week, month, add, settings } = this.controls;
     this.bar = el("div", { class: "appt-toolbar" }, back,
-      button(this.t("appointments-calendar-today"), go(() => (this.anchor = new Date()))), on, this.heading, week, month, add);
+      button(this.t("appointments-calendar-today"), go(() => (this.anchor = new Date()))), on, this.heading, week, month, add, settings);
     this.notes = el("div", { class: "appt-notes", role: "alert" });
     this.formBox = el("div", { class: "appt-form-box" });
     this.body = el("div", { class: "appt-body" });
@@ -181,85 +185,64 @@ export class CalendarElement extends I3cmElement {
           return this.button(text, () => void answer(r), false, `${text}: ${i.title}`);
         }))]
       : [];
-    return el("div", { class: `appt-entry appt-is-${state}`, "data-id": i.id }, link, ...where, ...answers);
+    const edit = this.t("appointments-calendar-edit");
+    const change = detail && i.organizes && i.status !== "cancelled"
+      ? [el("div", { class: "appt-answers" }, this.button(edit, () => void this.act(() => this.edit(i)), false, `${edit}: ${name}`))]
+      : [];
+    return el("div", { class: `appt-entry appt-is-${state}`, "data-id": i.id }, link, ...where, ...answers, ...change);
   }
 
-  private async begin(): Promise<void> {
-    if (!this.draft) {
+  /** Opens a form. Only one is open at a time: with one open it goes there, so that nothing typed gets lost. */
+  private async open(make: () => Promise<HTMLElement>, from: string): Promise<void> {
+    if (!this.formOpen) {
+      const form = await make();
+      this.formOpen = true;
+      this.cameFrom = from;
+      this.formBox.replaceChildren(form);
+    }
+    (this.formBox.querySelector<HTMLElement>("input") ?? this.formBox.querySelector<HTMLElement>("fluent-button"))?.focus?.();
+  }
+
+  private begin(): Promise<void> {
+    return this.open(async () => {
       const { calendars, truncated } = await directory(this.api, this.own);
       const today = dayKey(new Date()), { days } = range(this.view, this.anchor);
-      this.draft = { title: "", day: days.includes(today) ? today : days[0], from: "10:00", until: "11:00", allDay: false, location: "", repeat: "", attendees: [] };
-      this.formBox.replaceChildren(this.form(this.draft, calendars, truncated));
-    }
-    this.formBox.querySelector<HTMLElement>("input")?.focus?.();
+      const draft: Draft = { title: "", day: days.includes(today) ? today : days[0], last: "", from: "10:00", until: "11:00", allDay: false, location: "", repeat: "", attendees: [] };
+      return appointmentForm(this.desk(), draft, calendars, truncated);
+    }, "");
   }
 
+  private edit(i: Item): Promise<void> {
+    return this.open(async () => {
+      const [detail, { calendars, truncated }] = await Promise.all([
+        op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
+      return appointmentForm(this.desk(), draftOf(i, detail), calendars, truncated, { item: i, detail });
+    }, i.id);
+  }
+
+  private async settings(): Promise<HTMLElement> {
+    const [s, { calendars, truncated }] = await Promise.all([op<Settings>(this.api, "settingsData", {}), directory(this.api, this.own)]);
+    return settingsForm(this.desk(), s, calendars, truncated, async () => {
+      await this.act(async () => this.formBox.replaceChildren(await this.settings()));
+      this.formBox.querySelector<HTMLElement>("fluent-button")?.focus?.();
+    });
+  }
+
+  private desk(): Desk {
+    return {
+      api: this.api, t: (k) => this.t(k),
+      button: (...a) => this.button(...a),
+      write: (what) => this.write(what),
+      show: (day) => (this.anchor = new Date(`${day}T12:00:00`)),
+      end: () => this.end(),
+    };
+  }
+
+  /** Closes the form; the focus goes back to where it was opened. */
   private end(): void {
-    this.draft = null;
-    this.asked++;
+    this.formOpen = false;
     this.formBox.replaceChildren();
-    (this.controls.add as { focus?: () => void }).focus?.();
-  }
-
-  private form(d: Draft, calendars: CalendarName[], truncated: boolean): HTMLElement {
-    const status = el("p", { class: "appt-busy", role: "status" });
-    /** Asks who is busy at the time of the draft; the newest question counts. */
-    const check = async () => {
-      const mine = ++this.asked;
-      let text = "";
-      if (!exists(d)) text = this.t("appointments-calendar-no-such-time");
-      else {
-        try {
-          const busy = await busyDuring(this.api, d);
-          const names = calendars.filter((c) => busy.includes(c.id)).map((c) => c.name).join(", ");
-          if (names) text = `${this.t("appointments-calendar-busy")} ${names}`;
-        } catch (e) {
-          // nothing shown would read as "everyone is free"
-          const err = e as { description?: string | null; message?: string };
-          text = `${this.t("appointments-calendar-busy-unknown")} ${err.description ?? err.message ?? ""}`.trim();
-        }
-      }
-      if (mine === this.asked && this.draft === d) status.replaceChildren(text);
-    };
-    const typed = (set: (v: HTMLInputElement) => void) => (ev: Event) => set(ev.target as HTMLInputElement);
-    const timed = (set: (v: HTMLInputElement) => void) => (ev: Event) => { set(ev.target as HTMLInputElement); void check(); };
-    const field = (key: string, attrs: Record<string, unknown>) =>
-      el("label", { class: "appt-field" }, this.t(`appointments-calendar-field-${key}`), el("input", { ...attrs, "data-field": key }));
-    const repeat = el("select", { "data-field": "repeat", onchange: typed((v) => (d.repeat = v.value as Draft["repeat"])) },
-      (["", "DAILY", "WEEKLY", "MONTHLY"] as const).map((r) => el("option", { value: r }, this.t(`appointments-calendar-repeat-${r || "none"}`))));
-    const people = calendars.map((c) => el("label", { class: "appt-person" },
-      el("input", { type: "checkbox", "data-calendar": c.id, onchange: timed((v) => {
-        d.attendees = v.checked ? [...d.attendees, c.id] : d.attendees.filter((x) => x !== c.id);
-      }) }), c.name));
-    const names = calendars.map((c) => c.name.toLocaleLowerCase());
-    const search = calendars.length > 12
-      ? [el("label", { class: "appt-field" }, this.t("appointments-calendar-field-search"), el("input", { type: "search", "data-field": "search", oninput: typed((v) => {
-          const wanted = v.value.trim().toLocaleLowerCase();
-          people.forEach((p, n) => (names[n].includes(wanted) ? p.removeAttribute("hidden") : p.setAttribute("hidden", "")));
-        }) }))]
-      : [];
-    const save = async () => {
-      const done = await this.write(async () => {
-        const r = request(d, Intl.DateTimeFormat().resolvedOptions().timeZone);
-        if (!r) throw new Error(this.t(exists(d) ? "appointments-calendar-incomplete" : "appointments-calendar-no-such-time"));
-        await op(this.api, "schedule", r);
-        this.anchor = new Date(`${d.day}T12:00:00`);
-      });
-      if (done) this.end();
-    };
-    return el("div", { class: "appt-form", role: "group", "aria-label": this.t("appointments-calendar-new") },
-      field("title", { type: "text", oninput: typed((v) => (d.title = v.value)) }),
-      field("day", { type: "date", value: d.day, onchange: timed((v) => (d.day = v.value)) }),
-      field("from", { type: "time", value: d.from, onchange: timed((v) => (d.from = v.value)) }),
-      field("until", { type: "time", value: d.until, onchange: timed((v) => (d.until = v.value)) }),
-      field("allDay", { type: "checkbox", onchange: timed((v) => (d.allDay = v.checked)) }),
-      field("location", { type: "text", oninput: typed((v) => (d.location = v.value)) }),
-      el("label", { class: "appt-field" }, this.t("appointments-calendar-field-repeat"), repeat),
-      ...search,
-      el("div", { class: "appt-people", role: "group", "aria-label": this.t("appointments-calendar-field-attendees") }, people),
-      ...(truncated ? [el("p", { class: "appt-hint" }, this.t("appointments-calendar-truncated"))] : []),
-      status,
-      this.button(this.t("appointments-calendar-save"), () => void save(), true),
-      this.button(this.t("appointments-calendar-discard"), () => this.end()));
+    const back = this.cameFrom ? this.body.querySelector<HTMLElement>(`[data-id="${this.cameFrom}"] a`) : null;
+    (back ?? (this.controls.add as { focus?: () => void })).focus?.();
   }
 }

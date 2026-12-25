@@ -23,8 +23,10 @@ nobody else takes part.
 
 | Data source | Parameters | Answer |
 |---|---|---|
-| `busyData` | `calendars` (1 to 50), `from`, `to` | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
+| `busyData` | `calendars` (1 to 50), `from`, `to`, `except`? (an appointment the caller may change, left out) | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
 | `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{calendar, items: [...]}`: the caller's own calendar (`null` without one) and the occurrences in the caller's calendars, with `reply` and `outstanding` |
+| `appointmentData` | `id` | the appointment with `mayChange`, `attendees`, `throughGroups` (`[{calendar, name, group, reply}]`; the second lists who answered as a member of an invited group) `guests` (`[{name, reply}]`) and, of a series, `moved` (ids of the occurrences moved on their own that still stand); only answers to the current time count |
+| `settingsData` | — | `{calendar, sharedWith: [{calendar, name}], groupsWithout}`: whom the caller's calendar is shared with, and for `appointments:admin` the groups without a calendar (`null` for others) |
 | `calendarFileData` | `id` | `{mediaType, text}`: an iCalendar file (RFC 5545) |
 
 A period is at most 92 days long. A computation covers at most 2000 appointments of the whole tenant that

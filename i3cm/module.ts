@@ -71,7 +71,9 @@ export const filters: Record<string, FilterDef> = {
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
  * - busyData tells when calendars are busy, without saying why; agendaData lists the caller's
- *   occurrences in a period; calendarFileData gives an appointment as an iCalendar file.
+ *   occurrences in a period; appointmentData gives one appointment with its attendees and their
+ *   answers, settingsData whom the caller's calendar is shared with; calendarFileData gives an
+ *   appointment as an iCalendar file.
  * - guardFields keeps `revision`, `seriesEnd` and the answer of a guest for the module's account.
  *   onAppointmentStep counts `revision` when an update writes the time, and notes when a series ends. checkAppointments,
  *   checkAnswers and checkCalendars check the end state of each order; guardDelete keeps an
@@ -89,6 +91,8 @@ export const operations: OperationDef[] = [
   { name: "respond", impersonates: ["system"], humanOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },
+  { name: "appointmentData", dataSource: true },
+  { name: "settingsData", impersonates: ["system"], dataSource: true },
   { name: "calendarFileData", dataSource: true },
   { name: "onAppointmentStep", impersonates: ["system"], hookOnly: true },
   { name: "guardFields", impersonates: ["system"], hookOnly: true },
