@@ -1,7 +1,7 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, ScheduleDef } from "@i3cm/lib";
 
 /** Appointments with several participants, for other modules to use. Requires only the base. */
-export const module = { name: "appointments", requires: ["base"], version: "0.1.0-dev", minKernel: "0.13.0" };
+export const module = { name: "appointments", requires: ["base"], version: "0.1.0-alpha.1", minKernel: "0.13.0-alpha.2" };
 /** `directory`: the calendars, readable for every member. `calendars`: two rooms per calendar, made by
  *  the module. `appointments` itself takes an appointment whose last placement would otherwise end. */
 export const rooms: string[] = ["appointments", "appointments/directory", "appointments/calendars"];
@@ -94,7 +94,7 @@ export const filters: Record<string, FilterDef> = {
  * - guardFields keeps `revision`, `seriesEnd`, `timeChangedAt` and the answer of a guest for the module's account.
  *   onAppointmentStep counts `revision` when an update writes the time, and notes when a series ends. checkAppointments,
  *   checkAnswers and checkCalendars check the end state of each order; guardDelete keeps an
- *   appointment with participants from being deleted before it is cancelled.
+ *   appointment with participants from being deleted before it is cancelled, and a frozen one for good.
  */
 export const operations: OperationDef[] = [
   { name: "openCalendar", impersonates: ["system"], humanOnly: true },

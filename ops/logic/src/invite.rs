@@ -494,6 +494,8 @@ pub fn check_answers(host: &dyn Host, params: &Value) -> Result<Value, String> {
 
 pub fn guard_delete(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let view = host.get(params["id"].as_str().unwrap_or_default())?;
+    // the kernel would delete a frozen object; what is over stays
+    still_open(&view)?;
     let open = attrs(&view, APPOINTMENT).is_some_and(|a| text(a, "status") != Some("cancelled"));
     if open && (first(&view, "attendees").is_some() || first(&view, "guests").is_some()) {
         return Err(error(

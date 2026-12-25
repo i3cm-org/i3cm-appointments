@@ -6,7 +6,8 @@ participants, answers and series. Other modules may build on it.
 i3cm is a base for business applications: it stores versioned objects with rights and offers tasks,
 documents and mail as basic functions. This module needs only the base; reminders go out through the module `mail`.
 
-**State:** in development, nothing is released yet. The module is built against kernel 0.13.
+**State:** a first pre-release is being prepared, see the [changelog](CHANGELOG.md). The module needs kernel
+0.13.0-alpha.2 or later.
 
 ## What it does
 

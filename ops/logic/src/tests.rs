@@ -35,6 +35,8 @@ struct World {
     /// Seconds passed since the start, and how many each page of appointments takes.
     clock: i64,
     slow: i64,
+    /// Seconds reading the reminders takes.
+    before: i64,
     /// Entries on a page, 500 if 0; ids then spread like those of the kernel.
     page: usize,
     /// Mails handed to the module `mail`.
@@ -330,6 +332,9 @@ impl Host for K {
         let mut w = self.w.borrow_mut();
         if t == APPOINTMENT {
             w.clock += w.slow;
+        }
+        if t == REMINDER {
+            w.clock += w.before;
         }
         let page = if w.page > 0 { w.page } else { 500 };
         let next = (items.len() > page).then(|| items[page - 1]["id"].clone());
@@ -1192,6 +1197,13 @@ fn an_appointment_with_participants_is_cancelled_before_it_is_deleted() {
         "appointments.cancelled"
     );
     assert!(k.direct(json!([{ "op": "delete", "id": id }])).is_ok());
+    // the kernel would let it go
+    let over = meet(&k, &[], json!({}));
+    k.w.borrow_mut().objects.get_mut(&over).unwrap().frozen = true;
+    assert_eq!(
+        error_of(k.direct(json!([{ "op": "delete", "id": over }]))),
+        "appointments.frozen"
+    );
 }
 
 #[test]
@@ -2041,4 +2053,48 @@ fn runs_that_end_early_reach_everyone_together() {
         last = told();
     }
     assert_eq!(last, 12);
+}
+
+#[test]
+fn a_page_that_took_long_is_used_all_the_same() {
+    let (k, _) = office();
+    with_mail(&k);
+    remind(&k, "anna", 60);
+    meet(&k, &[], from_to("12:30", "13:00"));
+    // longer than reading and working out may take together
+    k.w.borrow_mut().slow = 4;
+    k.w.borrow_mut().before = 3;
+    assert_eq!(run_due(&k).0["sent"], 1);
+}
+
+#[test]
+fn a_batch_is_filled_past_accounts_without_an_address() {
+    let (k, _) = office();
+    with_mail(&k);
+    let mut calendars = vec![];
+    for n in 0..14 {
+        let who = format!("p{n:02}");
+        let mut a = json!({ "login": who });
+        if n % 2 == 1 {
+            a["email"] = json!(format!("{who}@example.org"));
+        }
+        let person = json!({ "firstName": who }).as_object().unwrap().clone();
+        let types = [
+            ("base:Person".to_string(), person),
+            ("base:Account".to_string(), a.as_object().unwrap().clone()),
+        ];
+        let o = Obj {
+            types: types.into(),
+            ..Default::default()
+        };
+        k.w.borrow_mut().objects.insert(who.clone(), o);
+        let c = k.as_(&who).call("openCalendar", json!({})).unwrap();
+        calendars.push(c["calendar"].as_str().unwrap().to_string());
+        remind(&k, &who, 60);
+    }
+    let all: Vec<&str> = calendars.iter().map(String::as_str).collect();
+    meet(&k, &all, from_to("12:30", "13:00"));
+    let (out, mails) = run_due(&k);
+    assert_eq!(out, json!({ "sent": 7, "failed": 0, "more": false }));
+    assert_eq!(mails.len(), 7);
 }

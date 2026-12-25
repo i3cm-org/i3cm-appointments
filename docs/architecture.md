@@ -62,8 +62,8 @@ and assigned to nobody is not among them, as in the list of one's own tasks in `
 The schedule `freezePast` freezes appointments some time after their last occurrence, as the account
 `freezer`, which can read and freeze and nothing else. There is no way back, so what was entered late or
 moved into the past (`timeChangedAt`) stays open as long again. An occurrence moved on its own waits for
-its series: the kernel deletes nothing a frozen object points to. An order fails as a whole, so the run
-asks for each appointment whether it can be frozen (`may`) and leaves out those that are blocked or that
+its series: a frozen one could no longer be cancelled together with it. The kernel lets a frozen object be
+deleted; `guardDelete` refuses that for appointments. An order fails as a whole, so the run asks for each appointment whether it can be frozen (`may`) and leaves out those that are blocked or that
 work of another module holds open.
 
 ## Reminders remember what was told
