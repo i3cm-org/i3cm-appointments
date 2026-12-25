@@ -21,7 +21,7 @@ fn window(host: &dyn Host, params: &Value) -> Result<Window, String> {
 }
 
 /// The appointments that may take place in the window; series are all in and computed later.
-fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
+pub fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>, String> {
     let when = format!(
         "((recurrence.exists() and (seriesEnd.empty() or seriesEnd > '{from}')) or (start < '{}' and end > '{from}') or (firstDay <= '{}' and lastDay >= '{}'))",
         stamp(w.to),
@@ -39,7 +39,7 @@ fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>
 
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
 /// invitation that still stands.
-fn answers(
+pub fn answers(
     host: &dyn Host,
     view: &Value,
     a: &Map<String, Value>,

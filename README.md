@@ -4,7 +4,7 @@ The appointments module of i3cm: calendars of people and groups, appointments wi
 participants, answers and series. Other modules may build on it.
 
 i3cm is a base for business applications: it stores versioned objects with rights and offers tasks,
-documents and mail as basic functions. This module needs only the base.
+documents and mail as basic functions. This module needs only the base; reminders go out through the module `mail`.
 
 **State:** in development, nothing is released yet. The module is built against kernel 0.13.
 
@@ -24,9 +24,11 @@ documents and mail as basic functions. This module needs only the base.
 - **What is over.** 90 days after its last occurrence an appointment is frozen: it stays readable and can
   be copied, but not changed. The administration sets the number of days, or turns this off.
 - **Copies.** An appointment serves as the draft of a new one, with the same people.
+- **Reminders.** Whoever wants to gets a mail before an appointment, as long before as they choose. The
+  administration sets the mailbox they are sent from.
 - **Calendar files.** An appointment can be read as an iCalendar file.
 
-Not there yet: mail to guests, deadlines of tasks in the calendar, reminders, synchronisation with calendars outside.
+Not there yet: mail to guests, deadlines of tasks in the calendar, synchronisation with calendars outside.
 
 ## Documentation
 

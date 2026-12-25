@@ -5,6 +5,7 @@ mod calendar;
 mod freeze;
 mod ics;
 mod invite;
+mod remind;
 mod rule;
 mod time;
 mod view;
@@ -21,6 +22,7 @@ pub const APPOINTMENT: &str = "appointments:Appointment";
 pub const ANSWER: &str = "appointments:Answer";
 pub const GUEST: &str = "appointments:Guest";
 pub const CONFIG: &str = "appointments:Config";
+pub const REMINDER: &str = "appointments:Reminder";
 
 /// What the operations need from the kernel. Every call is checked against the rights of the
 /// handle's identity.
@@ -32,6 +34,8 @@ pub trait Host {
     /// Applies operations in the open order; answers `{local name: id}`.
     fn order(&self, ops: &Value) -> Result<Value, String>;
     fn may(&self, id: &str, art: &str) -> Result<bool, String>;
+    /// Calls an operation of another module in the open order. One that fails fails the whole order.
+    fn foreign(&self, op: &str, params: &Value) -> Result<Value, String>;
     fn me(&self) -> String;
     fn now(&self) -> DateTime<Utc>;
     /// The time zone of the tenant.
@@ -59,6 +63,8 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "checkAppointments" => invite::check(host, params),
         "checkAnswers" => invite::check_answers(host, params),
         "freezePast" => freeze::past(host),
+        "setReminder" => remind::set(host, params),
+        "remindDue" => remind::due(host),
         "guardConfig" => freeze::guard_config(params),
         "guardDelete" => invite::guard_delete(host, params),
         "busyData" => view::busy(host, params),

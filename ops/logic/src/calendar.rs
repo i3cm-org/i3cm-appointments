@@ -2,7 +2,7 @@
 
 use crate::{
     CALENDAR, Host, all, all_ends, attrs, changed, created, end, error, first, link, local, param,
-    text, written_by_module,
+    remind, text, written_by_module,
 };
 use serde_json::{Value, json};
 
@@ -266,6 +266,7 @@ pub fn settings(host: &dyn Host) -> Result<Value, String> {
             }
         }
     }
+    let reminder = remind::shown(&*sys, &me, own.as_ref().and_then(|c| c["id"].as_str()))?;
     let mut groups = Value::Null;
     if opens_for_others(host)? {
         let mut without = vec![];
@@ -280,7 +281,7 @@ pub fn settings(host: &dyn Host) -> Result<Value, String> {
         groups = json!(without);
     }
     Ok(
-        json!({ "calendar": own.map(|c| c["id"].clone()), "sharedWith": shared, "groupsWithout": groups }),
+        json!({ "calendar": own.map(|c| c["id"].clone()), "sharedWith": shared, "groupsWithout": groups, "reminder": reminder }),
     )
 }
 

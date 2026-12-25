@@ -272,7 +272,7 @@ export class CalendarElement extends I3cmElement {
 
   private desk(no: number): Desk {
     return {
-      api: this.api, t: (k) => this.t(k),
+      api: this.api, lang: this.lang, t: (k) => this.t(k),
       button: (...a) => this.button(...a),
       write: (what) => this.write(what),
       show: (day) => (this.anchor = new Date(`${day}T12:00:00`)),
