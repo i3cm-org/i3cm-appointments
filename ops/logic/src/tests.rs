@@ -304,6 +304,11 @@ impl Host for K {
                     || attrs(v, t).unwrap()["status"] != "cancelled"
             })
             .collect();
+        let after = filter["after"].as_str().unwrap_or("");
+        let items: Vec<Value> = items
+            .into_iter()
+            .filter(|v| v["id"].as_str().unwrap() > after)
+            .collect();
         Ok(json!({ "items": items, "next": null }))
     }
 
@@ -1614,4 +1619,22 @@ fn a_run_freezes_a_portion() {
     }
     assert_eq!(freeze_past(&k), json!({ "frozen": 4, "more": true }));
     assert_eq!(freeze_past(&k), json!({ "frozen": 1, "more": false }));
+}
+
+#[test]
+fn an_occurrence_frozen_before_its_series_stands_in_nobodys_way() {
+    let (k, _) = office();
+    let runs = meet(&k, &[], series("2027-01-05", "FREQ=DAILY"));
+    let p = json!({ "id": runs, "originalStart": "2027-01-08T09:00:00Z", "start": "2027-01-08T13:00:00Z", "end": "2027-01-08T14:00:00Z" });
+    let moved = k.call("changeOccurrence", p).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    k.w.borrow_mut().objects.get_mut(&moved).unwrap().frozen = true;
+    let d = k.call("appointmentData", json!({ "id": runs })).unwrap();
+    assert_eq!(d["moved"], json!([]));
+    let r = k
+        .call("endSeries", json!({ "id": runs, "from": "2027-01-07" }))
+        .unwrap();
+    assert_eq!(r["cancelled"], 0);
 }

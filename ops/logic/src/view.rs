@@ -272,6 +272,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         if text(m, "status") != Some("cancelled")
+            && !is_frozen(&v)
             && first(&v, "organizer") == first(&view, "organizer")
         {
             moved.push(json!({

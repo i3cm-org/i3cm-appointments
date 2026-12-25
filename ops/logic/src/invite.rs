@@ -1,6 +1,6 @@
 //! Appointments: inviting, changing single occurrences, answering, and the rules on the end state.
 
-use crate::freeze::still_open;
+use crate::freeze::{is_frozen, still_open};
 use crate::time::{Span, Times, normal_key, stamp, zone_named};
 use crate::{
     ANSWER, APPOINTMENT, GUEST, Host, attrs, calendar, changed, created, end, error, first, ids,
@@ -258,7 +258,9 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
             continue;
         };
         let after = text(m, "originalStart").is_some_and(|k| k >= cut.as_str());
+        // one can be frozen before its series, by a redaction
         if after
+            && !is_frozen(&v)
             && text(m, "status") != Some("cancelled")
             && first(&v, "organizer") == first(&view, "organizer")
         {

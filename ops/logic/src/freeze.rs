@@ -15,6 +15,10 @@ const ALLOWED: std::ops::RangeInclusive<i64> = 30..=36500;
 /// seconds, and one that took too long would take as long the next time.
 pub const PORTION: usize = 500;
 
+/// Appointments looked at per run. Some are passed over every time, such as the moved occurrences of a
+/// series without an end.
+const SEEN: usize = 2000;
+
 pub fn is_frozen(view: &Value) -> bool {
     view["frozen"] == json!(true)
 }
@@ -76,7 +80,12 @@ pub fn past(host: &dyn Host) -> Result<Value, String> {
     let mut weight = 0;
     let mut more = false;
     let mut series: HashMap<String, bool> = HashMap::new();
-    let mut after = Value::Null;
+    // Ids are random. Each run starts somewhere else and goes round once, so that those passed over do
+    // not keep it from the others.
+    let from = somewhere();
+    let mut round = false;
+    let mut seen = 0;
+    let mut after = json!(from);
     'pages: loop {
         let mut f = json!({ "where": wh, "limit": 500, "references": true });
         if !after.is_null() {
@@ -85,6 +94,14 @@ pub fn past(host: &dyn Host) -> Result<Value, String> {
         let page = sys.query(APPOINTMENT, &f)?;
         for v in page["items"].as_array().into_iter().flatten() {
             let id = v["id"].as_str().unwrap_or_default();
+            if round && id > from.as_str() {
+                break 'pages;
+            }
+            if seen == SEEN {
+                more = true;
+                break 'pages;
+            }
+            seen += 1;
             // An occurrence moved on its own waits for its series: a frozen one would keep the
             // series from being deleted.
             if let Some(s) = first(v, "changedFrom") {
@@ -115,11 +132,21 @@ pub fn past(host: &dyn Host) -> Result<Value, String> {
         }
         after = page["next"].clone();
         if after.is_null() {
-            break;
+            if round {
+                break;
+            }
+            round = true;
         }
     }
     if !ops.is_empty() {
         sys.order(&json!(ops))?;
     }
     Ok(json!({ "frozen": ops.len(), "more": more }))
+}
+
+/// An id nobody has, anywhere among those there are.
+fn somewhere() -> String {
+    use std::hash::BuildHasher;
+    let n = std::hash::RandomState::new().hash_one(0u8);
+    format!("{:08x}-0000-4000-8000-000000000000", n >> 32)
 }
