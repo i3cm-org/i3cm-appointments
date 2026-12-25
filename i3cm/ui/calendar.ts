@@ -16,7 +16,7 @@ const REPLIES: Reply[] = ["accepted", "tentative", "declined"];
  * groups. Without a calendar it offers to open one. The attribute `view` starts with `month` or `day`; the week is the default. A click on a
  * date opens its day, where every entry has its buttons.
  *
- * The toolbar, the notes, the form and the grid are four nodes that stay; drawing anew replaces the
+ * The toolbar, the notes, the form and the grid are nodes that stay; drawing anew replaces the
  * content of the grid, so that neither the focus nor what someone typed gets lost.
  */
 export class CalendarElement extends I3cmElement {
@@ -36,6 +36,11 @@ export class CalendarElement extends I3cmElement {
   private notes!: HTMLElement;
   private formBox!: HTMLElement;
   private body!: HTMLElement;
+  private dueLine!: HTMLElement;
+  private remark: string | null = null;
+  /** Where the tasks of each day shown go. */
+  private slots = new Map<string, HTMLElement>();
+  private lastDues: { shown: string; text: string; items: Map<string, Due[]> } | null = null;
 
   override update(): void {
     if (!this.api) return;
@@ -66,8 +71,9 @@ export class CalendarElement extends I3cmElement {
       button(this.t("appointments-calendar-today"), go(() => (this.anchor = new Date()))), on, this.heading, day, week, month, add, settings);
     this.notes = el("div", { class: "appt-notes", role: "alert" });
     this.formBox = el("div", { class: "appt-form-box" });
+    this.dueLine = el("div", { class: "appt-hint", role: "status" });
     this.body = el("div", { class: "appt-body" });
-    this.replaceChildren(this.bar, this.notes, this.formBox, this.body);
+    this.replaceChildren(this.bar, this.notes, this.formBox, this.dueLine, this.body);
   }
 
   /** Read the shown range again and draw it; a newer call wins over an older one still running. */
@@ -76,19 +82,51 @@ export class CalendarElement extends I3cmElement {
     const { from, to, days } = range(this.view, this.anchor);
     this.label(from, to);
     try {
-      // the appointments show even when the tasks cannot be read
-      const [{ calendar, items }, due] = await Promise.all([agenda(this.api, from, to), dues(this.api, from, to).catch(() => null)]);
+      const { calendar, items } = await agenda(this.api, from, to);
       if (mine !== this.seq) return;
       this.own = calendar;
       this.show("add", calendar !== null);
-      const note = !calendar ? null : !due ? "due-unknown" : due.truncated ? "due-truncated" : null;
-      this.notes.replaceChildren(...(note ? [el("p", { class: "appt-hint" }, this.t(`appointments-calendar-${note}`))] : []));
-      this.body.replaceChildren(calendar ? this.grid(days, byDay(items, days), due?.items ?? new Map()) : this.welcome());
+      this.notes.replaceChildren();
+      this.body.replaceChildren(calendar ? this.grid(days, byDay(items, days)) : this.welcome());
+      if (calendar) void this.fillDues(from, to, mine);
+      else this.dueNote(null);
     } catch (e) {
       if (mine !== this.seq) return;
       this.body.replaceChildren();
+      this.dueNote(null);
       this.problem(e);
     }
+  }
+
+  /** Adds what is due once it is read: the appointments neither wait for it nor depend on it. What was
+   *  read last for the same days stands there meanwhile. */
+  private async fillDues(from: Date, to: Date, mine: number): Promise<void> {
+    const shown = `${from.getTime()} ${to.getTime()}`;
+    const draw = (items: Map<string, Due[]>) => { for (const [day, slot] of this.slots) slot.replaceChildren(...(items.get(day) ?? []).map((d) => this.due(d))); };
+    const before = this.lastDues?.shown === shown ? this.lastDues : null;
+    if (before) draw(before.items);
+    try {
+      const { items, truncated } = await dues(this.api, from, to);
+      if (mine !== this.seq) return;
+      const text = JSON.stringify([...items]);
+      // drawn again only when it changed: a link in it may have the focus
+      if (before?.text !== text) draw(items);
+      this.lastDues = { shown, text, items };
+      this.dueNote(truncated ? "due-truncated" : null);
+    } catch (e) {
+      if (mine !== this.seq) return;
+      this.lastDues = null;
+      draw(new Map());
+      // without the module tasks nothing is due
+      this.dueNote((e as { error_id?: string }).error_id === "type.unknown" ? null : "due-unknown");
+    }
+  }
+
+  /** A remark on the tasks, apart from the errors: said once, not with every drawing. */
+  private dueNote(which: string | null): void {
+    if (this.remark === which) return;
+    this.remark = which;
+    this.dueLine.replaceChildren(...(which ? [this.t(`appointments-calendar-${which}`)] : []));
   }
 
   private show(control: "add", visible: boolean): void {
@@ -162,7 +200,8 @@ export class CalendarElement extends I3cmElement {
       el("a", { class: "appt-entry-title", href: objectAddress(d.id), title: text }, text));
   }
 
-  private grid(days: string[], items: Map<string, Item[]>, due: Map<string, Due[]>): HTMLElement {
+  private grid(days: string[], items: Map<string, Item[]>): HTMLElement {
+    this.slots = new Map(days.map((d) => [d, el("div", { class: "appt-dues" })]));
     const weekday = new Intl.DateTimeFormat(this.lang || undefined, { weekday: "short" });
     const full = new Intl.DateTimeFormat(this.lang || undefined, { weekday: "long", day: "numeric", month: "long" });
     const today = dayKey(new Date());
@@ -185,7 +224,7 @@ export class CalendarElement extends I3cmElement {
       const cls = ["appt-day", d === today ? "appt-today" : "", this.view === "month" && date.getMonth() !== month ? "appt-other" : ""].filter(Boolean).join(" ");
       return el("div", { class: cls, "data-day": d, role: "group", "aria-label": full.format(date) },
         ...(single ? [] : [el("button", { class: "appt-date", type: "button", "aria-label": `${this.t("appointments-calendar-show-day")}: ${full.format(date)}`, onclick: () => show(date) }, String(date.getDate()))]),
-        (due.get(d) ?? []).map((x) => this.due(x)),
+        this.slots.get(d)!,
         (items.get(d) ?? []).map((i) => this.entry(i, d, days[0])));
     });
     return el("div", { class: `appt-grid appt-by-${this.view}` }, head, cells);

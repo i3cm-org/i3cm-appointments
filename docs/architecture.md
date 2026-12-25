@@ -54,7 +54,8 @@ ids, titles or counts.
 
 The calendar page lists open tasks of the module `tasks` assigned to the caller or one of their groups on the
 day they are due, with the caller's own rights and through the filter `@tasks:open`. Nothing of them is stored
-here. They keep nobody busy, and when they cannot be read the appointments show all the same.
+here. They keep nobody busy, and the appointments neither wait for them nor depend on them. A task tied to a role
+and assigned to nobody is not among them, as in the list of one's own tasks in `tasks`.
 
 ## What is over is frozen
 

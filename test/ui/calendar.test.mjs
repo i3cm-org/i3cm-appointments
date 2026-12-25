@@ -495,6 +495,8 @@ test("what is due stands at the top of its day and leads to the task", async () 
     task("late", { subject: "Report", due: "2027-01-05T22:30:00Z" }),
     task("early", { subject: "Objection", due: "2027-01-05T08:00:00Z" }, "tasks:Deadline"),
     task("day", { subject: "Post", dueDate: "2027-01-05" }),
+    task("old", { subject: "Quote", dueDate: "2027-01-05", due: "2027-01-05T12:00:00Z" }),
+    task("night", { subject: "Night", due: "2027-01-05T23:30:00Z" }),
   ];
   const { c, calls } = await setup({
     agendaData: () => ({ calendar: "me", items: [item({ start: "2027-01-05T07:00:00Z", end: "2027-01-05T08:00:00Z" })] }),
@@ -502,8 +504,10 @@ test("what is due stands at the top of its day and leads to the task", async () 
   });
   const day = walk(c).find((e) => e.getAttribute?.("data-day") === "2027-01-05");
   const entries = walk(day).filter((e) => /appt-entry( |$)/.test(e.getAttribute?.("class") ?? ""));
-  assert.deepEqual(entries.map((e) => e.getAttribute("data-task") ?? e.getAttribute("data-id")), ["day", "early", "late", "a"]);
-  assert.match(words(entries[1]), /calendar-deadline 09:00.*: Objection/);
+  assert.deepEqual(entries.map((e) => e.getAttribute("data-task") ?? e.getAttribute("data-id")), ["day", "old", "early", "late", "a"]);
+  assert.match(words(entries[2]), /calendar-deadline 09:00.*: Objection/);
+  assert.match(words(entries[1]), /calendar-due: Quote/);
+  assert.match(words(walk(c).find((e) => e.getAttribute?.("data-day") === "2027-01-06")), /Night/);
   assert.match(words(entries[0]), /calendar-due: Post/);
   assert.match(walk(entries[0])[0].getAttribute("href"), /day/);
   assert.match(calls.find(([n]) => n === "tasks")[1], /assignees = %me.*due < '2027-01-10T23:00:00.000Z'.*dueDate < '2027-01-11'/);
@@ -513,4 +517,34 @@ test("appointments show although the tasks cannot be read", async () => {
   const { c } = await setup({ agendaData: () => ({ calendar: "me", items: [item({ start: "2027-01-05T07:00:00Z", end: "2027-01-05T08:00:00Z" })] }), tasks: () => undefined });
   assert.match(words(c), /Site meeting/);
   assert.match(words(c), /due-unknown/);
+});
+
+test("appointments do not wait for the tasks, and the same tasks are not drawn anew", async () => {
+  let release;
+  const one = { id: "t", parts: [{ type: "tasks:Task", attributes: { subject: "Post", dueDate: "2027-01-05" } }] };
+  const { c, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [item({ start: "2027-01-05T07:00:00Z", end: "2027-01-05T08:00:00Z" })] }),
+    tasks: () => new Promise((r) => (release = () => r([{ id: "t" }]))), batch: () => ({ objects: [one] }),
+  });
+  const task = () => walk(c).find((e) => e.getAttribute?.("data-task") === "t");
+  assert.match(words(c), /Site meeting/);
+  assert.equal(task(), undefined);
+  release();
+  await rest();
+  assert.ok(task());
+  void c.refresh();
+  await rest();
+  const drawn = task();
+  assert.ok(drawn);
+  release();
+  await rest();
+  assert.equal(task(), drawn);
+});
+
+test("more tasks than the calendar reads are said, a missing module is not", async () => {
+  const many = await setup({ agendaData: () => ({ calendar: "me", items: [] }), tasks: () => Array.from({ length: 500 }, (_, n) => ({ id: `t${n}` })), batch: () => ({ objects: [] }) });
+  assert.match(words(many.c), /due-truncated/);
+  const { ApiError } = await import("@i3cm/ui");
+  const none = await setup({ agendaData: () => ({ calendar: "me", items: [] }), tasks: () => { throw new ApiError(404, { error_id: "type.unknown" }); } });
+  assert.doesNotMatch(words(none.c), /due-/);
 });

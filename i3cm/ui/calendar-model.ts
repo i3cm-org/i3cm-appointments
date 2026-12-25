@@ -128,12 +128,14 @@ export async function dues(api: Fetch, from: Date, to: Date): Promise<{ items: M
   const rows = (await (await api(`/v1/types/tasks%3ATask/objects?${new URLSearchParams({ where, limit: String(MOST_TASKS) })}`)).json()) as { id: string }[];
   const objects = rows.length ? await loadBatches(api as Parameters<typeof loadBatches>[0], rows.map((r) => r.id)) : [];
   const items = new Map<string, Due[]>();
-  for (const o of objects as { id: string; parts: { type: string; attributes: Record<string, string> }[] }[]) {
+  for (const o of objects as { id: string; parts: { type: string; attributes: Record<string, string | null> }[] }[]) {
     const t = o.parts.find((p) => p.type === "tasks:Task")?.attributes;
     const day = t?.dueDate ?? (t?.due ? dayKey(new Date(t.due)) : undefined);
     if (!t || !day) continue;
+    // older tasks for a day carry a time as well, which nobody chose
+    const at = t.dueDate ? null : t.due;
     const list = items.get(day) ?? [];
-    list.push({ id: o.id, title: t.subject, day, ...(t.due ? { at: t.due } : {}), deadline: o.parts.some((p) => p.type === "tasks:Deadline") });
+    list.push({ id: o.id, title: t.subject ?? "–", day, ...(at ? { at } : {}), deadline: o.parts.some((p) => p.type === "tasks:Deadline") });
     items.set(day, list);
   }
   for (const list of items.values()) list.sort((a, b) => (a.at ? Date.parse(a.at) : 0) - (b.at ? Date.parse(b.at) : 0) || a.title.localeCompare(b.title));
