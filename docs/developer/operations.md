@@ -37,12 +37,16 @@ A new start is told again, a new end is not. Titles and places are cut after 200
 
 The mails go out through `mail:sendRendered`. A run stops after some seconds and answers `more`; the next one
 goes on. With the module `mail` 0.16 a run sends about 20 mails, so of more than some 100 people to be reminded
-of the same start the last are told late, and those not reached before it starts are not told at all. An address
+of the same start the last are told late, and those not reached before it starts are not told at all. Reading
+ends early as well, after some 2500 series and appointments of the days ahead; each run starts at another place,
+so with more of them a reminder comes some minutes late, and with very many and a short lead time maybe not at
+all. An address
 the module `mail` refuses is noted (`problem` in `settingsData`) and not tried again for the same occurrence.
 
 It sends nothing and answers `problem` while the mailbox cannot be used: `off` (none is configured), `mailbox`
-(the account `reminder` cannot read it), `right` (it may not send from it), `smtp` (it has no `smtpServer`),
-`sender` (its sender is not an address) or `retired`. `ready` in `settingsData` is then false.
+(the account `reminder` cannot read it), `right` (it may not send from it), `smtp` (it has no `smtpServer`)
+or `sender` (its sender is not a plain address). `ready` in `settingsData` is then false. Only a retired
+mailbox is not noticed beforehand: every run fails with `mail.mailbox_retired`, and nothing is lost or noted.
 
 ## Data sources
 

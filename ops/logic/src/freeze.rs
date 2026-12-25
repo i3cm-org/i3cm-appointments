@@ -145,7 +145,7 @@ pub fn past(host: &dyn Host) -> Result<Value, String> {
 }
 
 /// An id nobody has, anywhere among those there are.
-pub fn somewhere() -> String {
+fn somewhere() -> String {
     use std::hash::BuildHasher;
     let n = std::hash::RandomState::new().hash_one(0u8);
     format!("{:08x}-0000-4000-8000-000000000000", n >> 32)

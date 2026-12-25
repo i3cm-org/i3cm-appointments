@@ -32,6 +32,11 @@ struct World {
     next: usize,
     /// (id, kind, who) since the last check.
     log: Vec<(String, &'static str, String)>,
+    /// Seconds passed since the start, and how many each page of appointments takes.
+    clock: i64,
+    slow: i64,
+    /// Entries on a page, 500 if 0; ids then spread like those of the kernel.
+    page: usize,
     /// Mails handed to the module `mail`.
     mails: Vec<Value>,
     /// Objects deleted since the last check.
@@ -322,7 +327,14 @@ impl Host for K {
             .into_iter()
             .filter(|v| v["id"].as_str().unwrap() > after)
             .collect();
-        Ok(json!({ "items": items, "next": null }))
+        let mut w = self.w.borrow_mut();
+        if t == APPOINTMENT {
+            w.clock += w.slow;
+        }
+        let page = if w.page > 0 { w.page } else { 500 };
+        let next = (items.len() > page).then(|| items[page - 1]["id"].clone());
+        let items = &items[..items.len().min(page)];
+        Ok(json!({ "items": items, "next": next }))
     }
 
     fn ends(&self, id: &str, end: &str, offset: u32, _: u32) -> Result<Vec<String>, String> {
@@ -363,7 +375,10 @@ impl Host for K {
             let (id, kind) = match op["op"].as_str().unwrap() {
                 "create" => {
                     w.next += 1;
-                    let id = format!("o{:03}", w.next);
+                    let mut id = format!("o{:03}", w.next);
+                    if w.page > 0 {
+                        id = format!("{:08x}-{id}", (w.next as u32).wrapping_mul(0x4F1B_BCDD));
+                    }
                     let types = op["types"]
                         .as_object()
                         .unwrap()
@@ -483,7 +498,8 @@ impl Host for K {
     }
 
     fn now(&self) -> DateTime<Utc> {
-        "2026-12-24T12:00:00Z".parse().unwrap()
+        let start: DateTime<Utc> = "2026-12-24T12:00:00Z".parse().unwrap();
+        start + chrono::Duration::seconds(self.w.borrow().clock)
     }
 
     fn zone(&self) -> Result<String, String> {
@@ -1924,11 +1940,8 @@ fn without_a_mailbox_that_sends_nothing_is_noted() {
     assert_eq!(with(&|o| set(o, "smtpServer", Value::Null)), "smtp");
     assert_eq!(with(&|o| set(o, "account", json!("login"))), "sender");
     assert_eq!(
-        with(&|o| {
-            let state = json!({ "state": "retired" }).as_object().unwrap().clone();
-            o.types.insert("dms:Channel".into(), state);
-        }),
-        "retired"
+        with(&|o| set(o, "sendFrom", json!("Office <a@example.org>"))),
+        "sender"
     );
     // nothing was noted, so it is told once the mailbox works
     k.w.borrow_mut().objects.insert("box".into(), good);
@@ -2001,4 +2014,31 @@ fn a_reminder_is_set_changed_and_ended() {
     k.call("setReminder", json!({})).unwrap();
     k.call("setReminder", json!({})).unwrap();
     assert_eq!(minutes(), Value::Null);
+}
+
+#[test]
+fn runs_that_end_early_reach_everyone_together() {
+    let (k, _) = office();
+    with_mail(&k);
+    k.w.borrow_mut().page = 1;
+    remind(&k, "anna", 600);
+    for _ in 0..12 {
+        meet(&k, &[], from_to("20:00", "21:00"));
+    }
+    k.w.borrow_mut().slow = 1;
+    let told = || {
+        let w = k.w.borrow();
+        let r = w.objects.values().find(|o| o.types.contains_key(REMINDER));
+        let sent = r.unwrap().types[REMINDER].get("sent");
+        sent.map_or(0, |s| s.as_array().unwrap().len())
+    };
+    // a run reads three of twelve
+    let mut last = 0;
+    for minute in 0..10 {
+        k.w.borrow_mut().clock = minute * 60;
+        assert_eq!(run_due(&k).0["more"], true);
+        assert!(told() - last <= 3);
+        last = told();
+    }
+    assert_eq!(last, 12);
 }

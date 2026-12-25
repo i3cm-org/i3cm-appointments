@@ -50,7 +50,8 @@ when everyone meets whom about what, so give nobody else the right to read there
 
 While something is missing, the calendar page tells everyone who set a reminder that none go out. What is
 missing says `problem` in the answer of the schedule, see `remindDue` in the
-[operations](../developer/operations.md).
+[operations](../developer/operations.md). Before you retire the mailbox, empty `reminderMailbox`: from a retired
+mailbox every run of the schedule fails.
 
 The profiles `organizer`, `invitee` and `reader` are assigned by the module. Do not assign them by hand.
 

@@ -2,7 +2,6 @@
 //! due. What a person was reminded of is kept by occurrence, so that a late invitation and a new time
 //! are still told, and nothing is told twice.
 
-use crate::freeze::somewhere;
 use crate::time::{Span, Times, Window, instant, time, zone_named};
 use crate::view::{Given, given, in_window};
 use crate::{
@@ -64,18 +63,24 @@ fn mailbox(sys: &dyn Host) -> Result<Result<String, &'static str>, String> {
     let from = ["sendFrom", "smtpAccount", "account"]
         .iter()
         .find_map(|k| text(m, k));
-    let retired = attrs(&view, "dms:Channel").and_then(|c| text(c, "state")) == Some("retired");
     Ok(if !allowed {
         Err("right")
     } else if text(m, "smtpServer").is_none() {
         Err("smtp")
-    } else if !from.is_some_and(|f| f.contains('@')) {
+    } else if !from.is_some_and(plain) {
         Err("sender")
-    } else if retired {
-        Err("retired")
     } else {
         Ok(id.to_string())
     })
+}
+
+/// Whether the module `mail` takes a text as the address of a sender.
+fn plain(address: &str) -> bool {
+    let bad = |c: char| !c.is_ascii_graphic() || "<>,;:\"()[]\\".contains(c);
+    address
+        .split_once('@')
+        .is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('@'))
+        && !address.contains(bad)
 }
 
 /// Where a reminder to an account goes: not to one that is switched off.
@@ -196,7 +201,17 @@ struct Who {
     a: Map<String, Value>,
     organizer: String,
     attendees: Vec<String>,
+    /// Whether a group is among them.
+    group: Option<bool>,
     given: Option<HashMap<String, Given>>,
+}
+
+/// Where among the ids, which are random, a run starts: each minute somewhere else. The steps of the
+/// golden ratio leave no gap open for long, so that runs that end early reach everything together.
+fn start(now: DateTime<Utc>) -> String {
+    let minute = now.timestamp() / 60;
+    let at = (minute as u32).wrapping_mul(0x9E37_79B9);
+    format!("{at:08x}-0000-4000-8000-000000000000")
 }
 
 /// What a run has read so far.
@@ -208,6 +223,8 @@ struct Run<'a> {
     coming: Vec<Coming>,
     /// The owner of a calendar that belongs to a group.
     groups: HashMap<String, Option<String>>,
+    /// Someone was passed over for want of time.
+    late: bool,
 }
 
 impl Run<'_> {
@@ -219,7 +236,7 @@ impl Run<'_> {
     fn read(&mut self, to: DateTime<Utc>) -> Result<bool, String> {
         let w = Window::between(self.since, to, self.zone);
         let wh = in_window(&w, false);
-        let from = somewhere();
+        let from = start(self.since);
         let mut after = json!(from);
         let mut round = false;
         let mut cut = false;
@@ -235,6 +252,10 @@ impl Run<'_> {
             let page = self.sys.query(APPOINTMENT, &f)?;
             for view in page["items"].as_array().into_iter().flatten() {
                 if round && view["id"].as_str().unwrap_or_default() > from.as_str() {
+                    break 'pages;
+                }
+                if self.spent() >= GATHER {
+                    cut = true;
                     break 'pages;
                 }
                 self.take(view, &w)?;
@@ -273,6 +294,7 @@ impl Run<'_> {
                 a: a.clone(),
                 organizer: first(view, "organizer").unwrap_or_default(),
                 attendees: end(self.sys, view, "attendees")?,
+                group: None,
                 given: None,
                 view: view.clone(),
             });
@@ -302,15 +324,26 @@ impl Run<'_> {
         }
         let invited = who.attendees.contains(&person.calendar);
         if !invited {
-            let mut any = false;
-            for c in who.attendees.clone() {
-                any = any || self.group(&c)?.is_some();
-            }
+            let any = match who.group {
+                Some(g) => g,
+                None => {
+                    let mut any = false;
+                    for c in who.attendees.clone() {
+                        any = any || self.group(&c)?.is_some();
+                    }
+                    self.appointments[of].group = Some(any);
+                    any
+                }
+            };
             if !any {
                 return Ok(None);
             }
         }
         // answers are read one by one: only where they decide
+        if self.appointments[of].given.is_none() && self.spent() >= GATHER {
+            self.late = true;
+            return Ok(None);
+        }
         let who = &mut self.appointments[of];
         if who.given.is_none() {
             who.given = Some(given(self.sys, &who.view, &who.a, &who.attendees)?);
@@ -410,11 +443,11 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
     let Some(most) = wanted.iter().filter_map(lead).max() else {
         return Ok(json!({ "sent": 0, "failed": 0, "more": false }));
     };
-    let from = somewhere();
-    let start = wanted.partition_point(|r| r["id"].as_str().unwrap_or_default() < from.as_str());
-    wanted.rotate_left(start);
-
     let now = sys.now();
+    let from = start(now);
+    let at = wanted.partition_point(|r| r["id"].as_str().unwrap_or_default() < from.as_str());
+    wanted.rotate_left(at);
+
     let zone = zone_named(&sys.zone()?).unwrap_or(Tz::UTC);
     let reach = |m: i64| now + Duration::minutes(m.min(*ALLOWED.end()) + EARLY);
     let mut run = Run {
@@ -424,6 +457,7 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
         appointments: vec![],
         coming: vec![],
         groups: HashMap::new(),
+        late: false,
     };
     let mut more = run.read(reach(most))?;
 
@@ -482,24 +516,31 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
             .collect();
         ready.push((news, sent, r, person.calendar));
     }
+    more = more || run.late;
     ready.sort_by_key(|(news, ..)| news[0].begin);
 
     let (mut sent, mut failed, mut longest) = (0, 0, 1);
-    for (n, batch) in ready.chunks(BATCH).enumerate() {
+    let mut ready = ready.iter();
+    let mut begun = false;
+    loop {
         let began = run.spent();
-        if n > 0 && began + 2 * longest > DONE {
-            more = true;
+        if begun && began + 2 * longest > DONE {
+            more = more || ready.next().is_some();
             break;
         }
+        begun = true;
         // without an address nothing is noted: it is told once there is one
         let mut reached = vec![];
-        for (news, told, r, calendar) in batch {
+        for (news, told, r, calendar) in ready.by_ref() {
             if let Some(to) = recipient(&*sys, calendar)? {
                 reached.push((news, told, r, to));
             }
+            if reached.len() == BATCH {
+                break;
+            }
         }
         if reached.is_empty() {
-            continue;
+            break;
         }
         let items: Vec<Value> = reached
             .iter()
