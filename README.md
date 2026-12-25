@@ -21,6 +21,9 @@ documents and mail as basic functions. This module needs only the base.
 - **Sharing.** Whoever wants to show more shares what they organize with a colleague or a group.
 - **A calendar page.** Day, week and month, answers to invitations, and forms for new and existing
   appointments, with guests, that name who is busy at that time.
+- **What is over.** 90 days after its last occurrence an appointment is frozen: it stays readable and can
+  be copied, but not changed. The administration sets the number of days, or turns this off.
+- **Copies.** An appointment serves as the draft of a new one, with the same people.
 - **Calendar files.** An appointment can be read as an iCalendar file.
 
 Not there yet: mail to guests, deadlines of tasks in the calendar, reminders, synchronisation with calendars outside.

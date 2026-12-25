@@ -2,6 +2,7 @@
 //! kernel's connection, so the tests run them against a small kernel in memory.
 
 mod calendar;
+mod freeze;
 mod ics;
 mod invite;
 mod rule;
@@ -19,6 +20,7 @@ pub const CALENDAR: &str = "appointments:Calendar";
 pub const APPOINTMENT: &str = "appointments:Appointment";
 pub const ANSWER: &str = "appointments:Answer";
 pub const GUEST: &str = "appointments:Guest";
+pub const CONFIG: &str = "appointments:Config";
 
 /// What the operations need from the kernel. Every call is checked against the rights of the
 /// handle's identity.
@@ -56,6 +58,8 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "onAppointmentStep" => invite::on_step(host, params),
         "checkAppointments" => invite::check(host, params),
         "checkAnswers" => invite::check_answers(host, params),
+        "freezePast" => freeze::past(host),
+        "guardConfig" => freeze::guard_config(params),
         "guardDelete" => invite::guard_delete(host, params),
         "busyData" => view::busy(host, params),
         "agendaData" => view::agenda(host, params),

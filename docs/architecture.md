@@ -23,7 +23,7 @@ An organizer has write on the whole appointment, and with it on its parts. Three
 come from the module alone, so hooks compare the writing account with the module's own:
 
 - **answers** (`checkAnswers`): nobody answers for someone else;
-- **`revision`, `seriesEnd` and the answer of a guest** (`guardFields`): nobody makes an old answer valid again;
+- **`revision`, `seriesEnd`, `timeChangedAt` and the answer of a guest** (`guardFields`): nobody makes an old answer valid again;
 - **calendars** (`checkCalendars`).
 
 `checkAppointments` checks the end state of every order that touches an appointment: its times, its
@@ -49,6 +49,15 @@ to the series (`changedFrom`, `originalStart`); the series leaves its original s
 `busyData` first reads the calendars asked for with the caller's rights. Only then it reads
 appointments, as the account `busy`, which can read and nothing else. It answers joined periods without
 ids, titles or counts.
+
+## What is over is frozen
+
+The schedule `freezePast` freezes appointments some time after their last occurrence, as the account
+`freezer`, which can read and freeze and nothing else. There is no way back, so what was entered late or
+moved into the past (`timeChangedAt`) stays open as long again. An occurrence moved on its own waits for
+its series: the kernel deletes nothing a frozen object points to. An order fails as a whole, so the run
+asks for each appointment whether it can be frozen (`may`) and leaves out those that are blocked or that
+work of another module holds open.
 
 ## `concerns` holds ids
 

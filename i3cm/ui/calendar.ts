@@ -1,6 +1,6 @@
 import { I3cmElement, el } from "@i3cm/ui";
 import { appointmentForm, settingsForm, type Desk } from "./calendar-forms.ts";
-import { agenda, byDay, dayKey, daysOf, directory, draftOf, op, range, shift, type Detail, type Draft, type Item, type Reply, type Settings, type View } from "./calendar-model.ts";
+import { agenda, byDay, copyOf, dayKey, daysOf, directory, draftOf, op, range, shift, type Detail, type Draft, type Item, type Reply, type Settings, type View } from "./calendar-model.ts";
 
 /** Where a click on an entry goes: the object in the built-in view `_id`. */
 export function objectAddress(id: string): string {
@@ -24,7 +24,8 @@ export class CalendarElement extends I3cmElement {
   anchor: Date = new Date();
   private own: string | null = null;
   private seq = 0;
-  /** The form that is open: `add`, `settings`, or the id of an appointment with its occurrence. */
+  /** The form that is open: `add`, `settings`, or the id of an appointment with its occurrence
+   *  (and `copy`). */
   private formOpen: string | null = null;
   /** Counts the forms, so that one closed meanwhile neither closes nor redraws the next. */
   private formNo = 0;
@@ -195,15 +196,18 @@ export class CalendarElement extends I3cmElement {
       // the button pressed is gone; the appointment it belonged to is where to go on
       if (done) this.body.querySelector<HTMLElement>(`[data-id="${i.id}"] a`)?.focus?.();
     };
-    const answers = detail && i.invited && i.status !== "cancelled"
+    const answers = detail && i.invited && !i.frozen && i.status !== "cancelled"
       ? [el("div", { class: "appt-answers" }, REPLIES.filter((r) => r !== i.reply).map((r) => {
           const text = this.t(`appointments-calendar-reply-${r}`);
           return this.button(text, () => void answer(r), false, `${text}: ${i.title}`);
         }))]
       : [];
     const edit = this.t("appointments-calendar-edit");
-    const change = detail && i.organizes && i.status !== "cancelled"
-      ? [el("div", { class: "appt-answers" }, this.button(edit, () => void this.act(() => this.edit(i)), false, `${edit}: ${name}`))]
+    const copy = this.t("appointments-calendar-copy");
+    const change = detail && i.organizes
+      ? [el("div", { class: "appt-answers" },
+          ...(i.frozen || i.status === "cancelled" ? [] : [this.button(edit, () => void this.act(() => this.edit(i)), false, `${edit}: ${name}`)]),
+          this.button(copy, () => void this.act(() => this.copy(i)), false, `${copy}: ${name}`))]
       : [];
     return el("div", { class: `appt-entry appt-is-${state}`, "data-id": i.id }, link, ...where, ...answers, ...change);
   }
@@ -237,6 +241,18 @@ export class CalendarElement extends I3cmElement {
       const [detail, { calendars, truncated }] = await Promise.all([
         op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
       return appointmentForm(desk, draftOf(i, detail), calendars, truncated, { item: i, detail });
+    });
+  }
+
+  /** A new appointment like this one; nothing is written before the form is saved. */
+  private copy(i: Item): Promise<void> {
+    return this.open(`${i.id} ${i.occurrence} copy`, async (desk) => {
+      const [detail, { calendars, truncated }] = await Promise.all([
+        op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
+      // a long directory is cut off: whoever was invited stays in the list
+      const list = [...detail.attendees.filter((a) => a.name !== null && !calendars.some((c) => c.id === a.calendar))
+        .map((a) => ({ id: a.calendar, name: a.name! })), ...calendars];
+      return appointmentForm(desk, copyOf(i, detail, list, dayKey(new Date())), list, truncated);
     });
   }
 

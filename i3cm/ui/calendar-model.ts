@@ -21,6 +21,8 @@ export interface Item {
   outstanding: boolean;
   reply: Reply | null;
   occurrence: string;
+  /** Long over: it can be copied, nothing else. */
+  frozen?: boolean;
   start?: string;
   end?: string;
   firstDay?: string;
@@ -118,7 +120,11 @@ export interface GuestEntry { id?: string; name: string; email: string }
 
 /** What the form holds: a local day and local times, or whole days. `last` is the day it ends, empty
  *  when that is `day`. */
-export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[]; guests: GuestEntry[] }
+export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[]; guests: GuestEntry[];
+  /** What a copy takes along that the form does not show, as parameters of `schedule`. */
+  along?: object;
+  /** How many attendees of the original a copy leaves out, since the caller cannot see their calendars. */
+  left?: number }
 
 /** Whether the local times of a draft exist on its day: when summer time begins, an hour does not. */
 export function exists(d: Draft): boolean {
@@ -152,7 +158,7 @@ export function request(d: Draft, zone: string): object | null {
   const p = periodOf(d);
   if (!p || !d.title.trim()) return null;
   return {
-    title: d.title.trim(), attendees: d.attendees, ...p,
+    ...d.along, title: d.title.trim(), attendees: d.attendees, ...p,
     ...(d.allDay ? {} : { zone }),
     ...(d.location.trim() ? { location: d.location.trim() } : {}),
     ...(d.repeat ? { recurrence: `FREQ=${d.repeat}` } : {}),
@@ -209,6 +215,10 @@ export interface Detail {
   moved: { id: string; title: string; location: string | null; attendees: string[]; guests: Guest[] }[];
   /** Where whoever may change the appointment creates a further guest. */
   room: string | null;
+  status?: Item["status"];
+  description?: string | null;
+  free?: boolean;
+  concerns?: string[] | null;
   start?: string;
   firstDay?: string;
 }
@@ -222,6 +232,26 @@ export function draftOf(i: Item, detail: Detail): Draft {
     from: i.start ? clock(i.start) : "", until: i.end ? clock(i.end) : "", allDay: !!i.firstDay,
     location: detail.location ?? "", repeat: "", attendees: detail.attendees.map((a) => a.calendar),
     guests: detail.guests.map((g) => ({ id: g.id, name: g.name, email: g.email ?? "" })),
+  };
+}
+
+/** The draft of a new appointment like an occurrence that exists: the same people without their
+ *  answers, one time without the series, and no day before `today`. Only `calendars` are invited:
+ *  the form could not show others. */
+export function copyOf(i: Item, detail: Detail, calendars: CalendarName[], today: string): Draft {
+  const d = draftOf(i, detail);
+  const day = d.day < today ? today : d.day;
+  const attendees = d.attendees.filter((a) => calendars.some((c) => c.id === a));
+  return {
+    ...d, day, last: keepLength(d.day, day, d.last), from: d.from || "10:00", until: d.until || "11:00",
+    attendees, left: d.attendees.length - attendees.length,
+    guests: d.guests.map(({ name, email }) => ({ name, email })),
+    along: {
+      ...(detail.description ? { description: detail.description } : {}),
+      ...(detail.free ? { free: true } : {}),
+      ...(detail.concerns?.length ? { concerns: detail.concerns } : {}),
+      ...(detail.status === "tentative" ? { tentative: true } : {}),
+    },
   };
 }
 

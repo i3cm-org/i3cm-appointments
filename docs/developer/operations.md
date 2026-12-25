@@ -19,13 +19,21 @@ on the request of a person, not of an agent or of other code.
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
 nobody else takes part.
 
+`freezePast` runs as the schedule of the module, once an hour, a portion each time; started by hand it does
+the same. It freezes appointments whose last occurrence ended more than `freezeAfterDays` days ago (90
+without a configuration, never with 0, else at least 30) and that were neither created nor given another
+time since then. It leaves out those that are blocked or that work of another module still holds open. An
+occurrence moved on its own is frozen after its series, a series without an end never. A
+frozen appointment refuses every change with `appointments.frozen` or the kernel's `object.frozen`; its
+data sources go on answering, with `frozen: true`.
+
 ## Data sources
 
 | Data source | Parameters | Answer |
 |---|---|---|
 | `busyData` | `calendars` (1 to 50), `from`, `to`, `except`? (an appointment the caller may change, left out) | `{calendars: [{calendar, busy: [{start, end} or {firstDay, lastDay}]}]}` |
-| `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{calendar, items: [...]}`: the caller's own calendar (`null` without one) and the occurrences in the caller's calendars, with `reply` and `outstanding` |
-| `appointmentData` | `id` | the appointment with `mayChange`, `room` (where whoever may change it creates a further guest, else `null`), `attendees`, `throughGroups` (`[{calendar, name, group, reply}]`; the second lists who answered as a member of an invited group) `guests` (`[{id, name, email, reply}]`) and, of a series, `moved` (`[{id, title, location, attendees, guests}]`: the occurrences moved on their own that still stand); only answers to the current time count |
+| `agendaData` | `from`, `to`, `calendars`?, `cancelled`? | `{calendar, items: [...]}`: the caller's own calendar (`null` without one) and the occurrences in the caller's calendars, with `reply`, `outstanding` and `frozen` |
+| `appointmentData` | `id` | the appointment with `mayChange`, `frozen`, `room` (where whoever may change it creates a further guest, else `null`), `attendees`, `throughGroups` (`[{calendar, name, group, reply}]`; the second lists who answered as a member of an invited group) `guests` (`[{id, name, email, reply}]`) and, of a series, `moved` (`[{id, title, location, attendees, guests}]`: the occurrences moved on their own that still stand); only answers to the current time count |
 | `settingsData` | — | `{calendar, sharedWith: [{calendar, name}], groupsWithout}`: whom the caller's calendar is shared with, and for `appointments:admin` the groups without a calendar (`null` for others) |
 | `calendarFileData` | `id` | `{mediaType, text}`: an iCalendar file (RFC 5545) |
 

@@ -6,6 +6,7 @@
 | `appointments:Appointment` | an appointment or a series |
 | `appointments:Answer` | part of an appointment: what one attendee answered; written by the module only |
 | `appointments:Guest` | part of an appointment: a participant without an account |
+| `appointments:Config` | the configuration of the module in the tenant: `freezeAfterDays` |
 
 ## Times
 
