@@ -1312,7 +1312,14 @@ fn an_appointment_tells_who_is_invited_and_what_they_answered() {
         d["throughGroups"],
         json!([{ "calendar": carla, "name": "Carla", "group": false, "reply": "accepted" }])
     );
-    assert_eq!(d["guests"], json!([{ "name": "Mr Yilmaz", "reply": null }]));
+    let guest = k.ends(&id, "guests", 0, 1).unwrap().remove(0);
+    assert_eq!(
+        d["guests"],
+        json!([{ "id": guest, "name": "Mr Yilmaz", "email": null, "reply": null }])
+    );
+    // the room for a further guest is told only to whoever may create one there
+    assert!(d["room"].is_string());
+    assert_eq!(read("ben").unwrap()["room"], Value::Null);
     assert_eq!(
         (
             d["mayChange"].clone(),
@@ -1339,7 +1346,7 @@ fn a_series_names_its_moved_occurrences_that_stand() {
     let of = || k.call("appointmentData", json!({ "id": id })).unwrap()["moved"].clone();
     assert_eq!(
         of(),
-        json!([{ "id": moved, "title": "Site meeting", "location": null, "attendees": [ben] }])
+        json!([{ "id": moved, "title": "Site meeting", "location": null, "attendees": [ben], "guests": [] }])
     );
     k.direct(json!([{ "op": "update", "id": moved, "types": { APPOINTMENT: { "status": "cancelled" } } }]))
         .unwrap();
