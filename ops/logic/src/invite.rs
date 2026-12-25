@@ -157,9 +157,8 @@ pub fn skip(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": view["id"], "skipped": span.key() }))
 }
 
-pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    let (view, times, span) = occurrence(host, params, "originalStart")?;
-    let old = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+/// What a new appointment takes over from the series it comes out of, and what `params` say anew.
+fn taken_over(old: &Map<String, Value>, params: &Value) -> Map<String, Value> {
     let mut v = Map::new();
     for k in [
         "title",
@@ -187,10 +186,13 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
             v.insert(k.into(), params[k].clone());
         }
     }
-    v.insert("originalStart".into(), json!(span.key()));
-    Times::read(&v)?;
+    v
+}
+
+/// The guests of an appointment, without their replies.
+fn guests_of(host: &dyn Host, view: &Value) -> Result<Vec<(String, Option<String>)>, String> {
     let mut guests = vec![];
-    for g in end(host, &view, "guests")? {
+    for g in end(host, view, "guests")? {
         let g = host.get(&g)?;
         if let Some(a) = attrs(&g, GUEST) {
             guests.push((
@@ -199,6 +201,16 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
             ));
         }
     }
+    Ok(guests)
+}
+
+pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (view, times, span) = occurrence(host, params, "originalStart")?;
+    let old = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+    let mut v = taken_over(old, params);
+    v.insert("originalStart".into(), json!(span.key()));
+    Times::read(&v)?;
+    let guests = guests_of(host, &view)?;
     let (a, mut ops) = new_appointment(host, v, &end(host, &view, "attendees")?, &guests)?;
     ops.push(link(
         "appointments:Appointment.changedFrom",
@@ -208,6 +220,89 @@ pub fn change(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ops.push(skip_op(&view, &times, &span));
     let out = host.order(&Value::Array(ops))?;
     Ok(json!({ "id": created(&out, &a)?, "changedFrom": view["id"], "originalStart": span.key() }))
+}
+
+/// Gives a series another time of day from one of its occurrences on. What took place keeps its time
+/// and its answers: the series ends before that occurrence, and a new one with the same people goes
+/// on. From the first occurrence on, the series itself changes. Either way everyone answers anew.
+/// Occurrences left out stay left out, and those moved on their own keep the time they were given.
+pub fn retime(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (view, times, from) = occurrence(host, params, "from")?;
+    let id = view["id"].as_str().unwrap_or_default();
+    let old = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
+    let mut v = taken_over(old, params);
+    let new = Times::read(&v)?.base;
+    let organizer = first(&view, "organizer");
+    let mut apart = vec![];
+    for x in end(host, &view, "changedOccurrences")? {
+        let m = host.get(&x)?;
+        let key = attrs(&m, APPOINTMENT).and_then(|a| text(a, "originalStart"));
+        // one can be frozen before its series, by a redaction
+        if let Some(k) = key.filter(|k| *k >= from.key().as_str())
+            && !is_frozen(&m)
+            && first(&m, "organizer") == organizer
+        {
+            apart.push((x, k.to_string()));
+        }
+    }
+    let (next, rule, moved) = times.retimed(&from, new, &times.skipped).ok_or_else(|| {
+        error(
+            "appointments.other_day",
+            409,
+            "the new time lies on another day",
+            "Pass a start on the day of the occurrence; a series over whole days has no time of day.",
+            json!({ "from": from.key() }),
+        )
+    })?;
+    v.insert("recurrence".into(), json!(rule));
+    if from == times.base {
+        let mut set = Map::new();
+        for k in ["title", "description", "location", "start", "end"] {
+            if !params[k].is_null() {
+                set.insert(k.into(), params[k].clone());
+            }
+        }
+        set.insert("recurrence".into(), json!(rule));
+        if !times.skipped.is_empty() {
+            set.insert("skipped".into(), json!(next.skipped));
+        }
+        let mut ops = vec![json!({ "op": "update", "id": id, "types": { APPOINTMENT: set } })];
+        for (x, k) in &apart {
+            if let Some(k) = moved.get(k) {
+                ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "originalStart": k } } }));
+            }
+        }
+        host.order(&Value::Array(ops))?;
+        return Ok(json!({ "id": id, "recurrence": rule }));
+    }
+    let (_, until) = times.cut(&from.key()).ok_or_else(not_an_appointment)?;
+    if !next.skipped.is_empty() {
+        v.insert("skipped".into(), json!(next.skipped));
+    }
+    let guests = guests_of(host, &view)?;
+    let (a, mut ops) = new_appointment(host, v, &end(host, &view, "attendees")?, &guests)?;
+    for (x, k) in &apart {
+        if let Some(k) = moved.get(k) {
+            ops.push(json!({ "op": "update", "id": x, "types": { APPOINTMENT: { "originalStart": k } } }));
+            ops.push(json!({ "op": "unlink", "id": x, "end": "changedFrom", "target": id }));
+            ops.push(link("appointments:Appointment.changedFrom", x, &a));
+        }
+    }
+    let out = host.order(&Value::Array(ops))?;
+    let ended = times.rule.as_ref().map(|r| r.text(Some(&until)));
+    end_with(host, id, old, &ended.unwrap_or_default())?;
+    Ok(json!({ "id": created(&out, &a)?, "endedSeries": id, "recurrence": rule }))
+}
+
+/// Writes the rule a series ends with, as the module's account: the time does not count as changed,
+/// and the answers stay valid.
+fn end_with(host: &dyn Host, id: &str, a: &Map<String, Value>, rule: &str) -> Result<(), String> {
+    let mut ended = a.clone();
+    ended.insert("recurrence".into(), json!(rule));
+    // occurrences left out after the end have nothing left to leave out, but do no harm
+    let over = Times::read(&ended)?.series_end().map(stamp);
+    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule, "seriesEnd": over, "timeChangedAt": stamp(host.now()) } } }]))?;
+    Ok(())
 }
 
 /// Ends a series before `from`: a rule that ends there, and the occurrences from then on that were
@@ -248,9 +343,6 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     {
         rule = text(a, "recurrence").unwrap_or_default().to_string();
     }
-    ended.insert("recurrence".into(), json!(rule));
-    // occurrences left out after the end have nothing left to leave out, but do no harm
-    let over = Times::read(&ended)?.series_end().map(stamp);
     let mut later = vec![];
     for x in end(host, &view, "changedOccurrences")? {
         let v = host.get(&x)?;
@@ -270,7 +362,7 @@ pub fn end_series(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if !later.is_empty() {
         host.order(&json!(later))?;
     }
-    host.as_carrier("system")?.order(&json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "recurrence": rule, "seriesEnd": over, "timeChangedAt": stamp(host.now()) } } }]))?;
+    end_with(host, id, a, &rule)?;
     Ok(json!({ "id": id, "recurrence": rule, "cancelled": later.len() }))
 }
 

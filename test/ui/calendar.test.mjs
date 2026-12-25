@@ -194,6 +194,33 @@ test("one occurrence is moved, a series keeps its time", () => {
   assert.deepEqual(change(i, was, { ...was, title: "x" }, "all").order[0].types["appointments:Appointment"], { title: "x" });
 });
 
+test("this and all following occurrences get another time of day", async () => {
+  const i = mine({ series: true, occurrence: "2027-01-12T09:00:00Z", start: "2027-01-12T09:00:00Z", end: "2027-01-12T10:00:00Z" });
+  const was = draftOf(i, detail({ series: true }));
+  assert.deepEqual(change(i, was, { ...was, from: "14:00", until: "15:00", title: "x" }, "following"),
+    { op: "retimeSeries", params: { id: "a", from: "2027-01-12T09:00:00Z", title: "x", start: "2027-01-12T13:00:00.000Z", end: "2027-01-12T14:00:00.000Z" } });
+  assert.equal(change(i, was, { ...was, title: "x" }, "following"), undefined);
+  const { c, calls, rest } = await setup({
+    agendaData: () => ({ calendar: "me", items: [mine({ series: true, occurrence: "2027-01-06T09:00:00Z", start: "2027-01-06T09:00:00Z", end: "2027-01-06T10:00:00Z" })] }), objects: people,
+    appointmentData: () => detail({ series: true, room: "r" }), busyData: () => ({ calendars: [] }), retimeSeries: () => ({}),
+  });
+  press(named(c, "appointments-calendar-edit"));
+  await rest();
+  enter(c, "scope", { value: "following" });
+  assert.match(words(c), /anew-following/);
+  enter(c, "day", { value: "2027-01-07" });
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  assert.match(words(c), /left-out-following/);
+  assert.equal(calls.some(([n]) => n === "retimeSeries"), false);
+  enter(c, "day", { value: "2027-01-06" });
+  enter(c, "from", { value: "14:00" });
+  enter(c, "until", { value: "15:00" });
+  press(named(c, "appointments-calendar-save"));
+  await rest();
+  assert.equal(calls.filter(([n]) => n === "retimeSeries").length, 1);
+});
+
 test("an appointment over several days keeps its days", () => {
   const i = mine({ start: "2027-01-05T20:00:00Z", end: "2027-01-06T01:00:00Z" });
   const was = draftOf(i, detail());

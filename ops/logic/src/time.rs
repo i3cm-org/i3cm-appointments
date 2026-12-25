@@ -7,6 +7,7 @@ use chrono::{
 };
 use chrono_tz::Tz;
 use serde_json::{Map, Value, json};
+use std::collections::BTreeMap;
 
 /// Most days a computation walks through a series before it gives up.
 const MAX_STEPS: usize = 40_000;
@@ -427,6 +428,84 @@ impl Times {
                     .then(|| Some((on.to_string(), on.pred_opt()?.format("%Y%m%d").to_string())))?
             }
         }
+    }
+
+    /// The last day the rule may yield, in the zone of the series: an end by a time of day would cut
+    /// off the last occurrence once the series starts later in the day.
+    fn until_day(&self) -> Option<NaiveDate> {
+        let until = self.rule.as_ref()?.until?;
+        let zone = self.zone.unwrap_or(Tz::UTC);
+        let (Span::Timed { start, .. }, false) = (self.base, matches!(until, Until::Day(_))) else {
+            return match until {
+                Until::Day(d) => Some(d),
+                Until::Local(t) => Some(t.date()),
+                Until::Instant(t) => Some(t.date_naive()),
+            };
+        };
+        let clock = start.with_timezone(&zone).time();
+        let (d, fits) = match until {
+            Until::Local(t) => (t.date(), clock <= t.time()),
+            Until::Instant(t) => {
+                let d = t.with_timezone(&zone).date_naive();
+                (d, instant(zone, d.and_time(clock)) <= t)
+            }
+            Until::Day(d) => (d, true),
+        };
+        if fits { Some(d) } else { d.pred_opt() }
+    }
+
+    /// The series from its occurrence `from` on, at the time `new` of the same day: its times, its
+    /// rule as text, and for each of the starts `keys` that lies in it the start it has now. `None`
+    /// when `new` lies on another day, or for a series over whole days.
+    pub fn retimed(
+        &self,
+        from: &Span,
+        new: Span,
+        keys: &[String],
+    ) -> Option<(Times, String, BTreeMap<String, String>)> {
+        let zone = self.zone?;
+        let on = |s: &Span| match s {
+            Span::Timed { start, .. } => Some(start.with_timezone(&zone).date_naive()),
+            Span::Days { .. } => None,
+        };
+        if on(from)? != on(&new)? {
+            return None;
+        }
+        let mut rule = self.rule.clone()?;
+        if let Some(c) = rule.count {
+            let passed = self
+                .all(self.first_day())
+                .take(MAX_STEPS)
+                .take_while(|s| s < from)
+                .count();
+            rule.count = Some(c.checked_sub(u32::try_from(passed).ok()?)?);
+        }
+        rule.until = self.until_day().map(Until::Day);
+        let until = self.until_day().map(|d| d.format("%Y%m%d").to_string());
+        let text = rule.text(until.as_deref());
+        let mut times = Times {
+            base: new,
+            rule: Some(rule),
+            zone: Some(zone),
+            skipped: vec![],
+        };
+        // both run over the same days
+        let last = keys.iter().max();
+        let moved: BTreeMap<String, String> = self
+            .all(self.first_day())
+            .take(MAX_STEPS)
+            .skip_while(|s| s < from)
+            .zip(times.all(times.first_day()))
+            .map(|(a, b)| (a.key(), b.key()))
+            .take_while(|(a, _)| last.is_some_and(|l| a <= l))
+            .filter(|(a, _)| keys.contains(a))
+            .collect();
+        times.skipped = self
+            .skipped
+            .iter()
+            .filter_map(|k| moved.get(k).cloned())
+            .collect();
+        Some((times, text, moved))
     }
 
     /// The occurrence that starts at `key`, unless it is left out already.

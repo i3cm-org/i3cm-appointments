@@ -56,6 +56,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "schedule" => invite::schedule(host, params),
         "skipOccurrence" => invite::skip(host, params),
         "changeOccurrence" => invite::change(host, params),
+        "retimeSeries" => invite::retime(host, params),
         "endSeries" => invite::end_series(host, params),
         "guardFields" => invite::guard_fields(host, params),
         "respond" => invite::respond(host, params),

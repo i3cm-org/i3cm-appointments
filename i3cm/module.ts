@@ -81,6 +81,7 @@ export const filters: Record<string, FilterDef> = {
  *   ends it.
  * - schedule invites; skipOccurrence and changeOccurrence change one occurrence of a series. They act
  *   with the caller's rights.
+ * - retimeSeries gives a series another time of day from one occurrence on; earlier ones keep theirs.
  * - endSeries ends a series at a day: what took place stays, later occurrences moved on their own
  *   are cancelled, and answers stay valid.
  * - respond checks that the caller is invited and writes the answer as the module's account.
@@ -104,6 +105,7 @@ export const operations: OperationDef[] = [
   { name: "schedule" },
   { name: "skipOccurrence" },
   { name: "changeOccurrence" },
+  { name: "retimeSeries", impersonates: ["system"], humanOnly: true },
   { name: "endSeries", impersonates: ["system"], humanOnly: true },
   { name: "respond", impersonates: ["system"], humanOnly: true },
   { name: "setReminder", impersonates: ["system"], humanOnly: true },

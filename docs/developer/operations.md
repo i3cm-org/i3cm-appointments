@@ -10,11 +10,12 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 | `schedule` | `title`, a time, `attendees`?, `guests`? (`[{name, email?}]`), `description`?, `location`?, `zone`?, `recurrence`?, `concerns`?, `free`?, `tentative`? | creates an appointment in the caller's calendar; at most 200 participants, also when some are added later |
 | `skipOccurrence` | `id`, `start` | leaves out one occurrence of a series |
 | `changeOccurrence` | `id`, `originalStart`, the new time, `title`?, `description`?, `location`? | moves one occurrence; everyone answers it anew |
+| `retimeSeries` | `id`, `from` (the start of an occurrence), `start` and `end` on the same day, `title`?, `description`?, `location`? | gives the series another time of day from this occurrence on; everyone answers anew. The series ends before it and a new one goes on (`id`, with the old one as `endedSeries`); from the first occurrence on, the series itself changes. Occurrences left out stay left out, those moved on their own keep their time |
 | `endSeries` | `id`, `from` (a day or a time after the first occurrence) | ends the series before it and cancels the occurrences from then on that were moved on their own |
 | `respond` | `id`, `reply` (`accepted`, `tentative`, `declined`), `comment`? | answers an invitation of the caller or of one of its groups |
 | `setReminder` | `minutes`? (5 to 10080), `language`? (German if it starts with `de`, else English) | sets how long before an appointment the caller gets a mail; without `minutes` none any more |
 
-`openCalendar`, `openCalendarFor`, `shareCalendar`, `unshareCalendar`, `endSeries`, `respond`, `setReminder` and `settingsData` run only
+`openCalendar`, `openCalendarFor`, `shareCalendar`, `unshareCalendar`, `retimeSeries`, `endSeries`, `respond`, `setReminder` and `settingsData` run only
 on the request of a person, not of an agent or of other code.
 
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
