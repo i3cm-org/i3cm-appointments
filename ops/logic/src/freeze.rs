@@ -2,7 +2,7 @@
 //! changes, answers or deletes it any more; the kernel knows no way back.
 
 use crate::time::stamp;
-use crate::{APPOINTMENT, CONFIG, Host, attrs, end, error, first};
+use crate::{APPOINTMENT, CONFIG, Host, attrs, end, error, first, schedule_only};
 use chrono::Duration;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -58,8 +58,9 @@ pub fn guard_config(params: &Value) -> Result<Value, String> {
 }
 
 /// Schedule: freezes appointments whose last occurrence ended long ago, with rights that suffice for
-/// nothing else. Whoever else starts it only does earlier what the next run would do.
+/// nothing else.
 pub fn past(host: &dyn Host) -> Result<Value, String> {
+    schedule_only(host)?;
     let sys = host.as_carrier("freezer")?;
     let config = sys.query(CONFIG, &json!({ "limit": 1 }))?;
     let days = attrs(&config["items"][0], CONFIG)

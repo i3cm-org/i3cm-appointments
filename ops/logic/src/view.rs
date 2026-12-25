@@ -1,5 +1,6 @@
 //! What others and the caller see: busy times without content, and the caller's agenda.
 
+use crate::calendar::Person;
 use crate::freeze::is_frozen;
 use crate::invite::{may_change, revision};
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
@@ -84,6 +85,12 @@ fn answers(
     Ok(given.into_iter().map(|(c, g)| (c, g.reply)).collect())
 }
 
+/// The group a calendar belongs to; `None` for that of a person.
+pub fn group_of(calendar: &Value) -> Option<String> {
+    let group = attrs(calendar, CALENDAR)?.get("group") == Some(&json!(true));
+    first(calendar, "owner").filter(|_| group)
+}
+
 /// When calendars are busy. The caller must read the calendars; the times come from the module's
 /// reading account and carry neither ids nor content.
 pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -112,8 +119,9 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
         may_change(host, id)?;
     }
     let sys = host.as_carrier("busy")?;
-    // which attendees are groups: someone of the calendars asked for may have answered for one
-    let mut groups: HashMap<String, bool> = HashMap::new();
+    // which attendees are groups, and whose: someone of the calendars asked for may have answered for one
+    let mut groups: HashMap<String, Option<String>> = HashMap::new();
+    let mut people: Vec<Person> = asked.iter().cloned().map(Person::new).collect();
     let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
     for view in candidates(&*sys, &w, false)? {
         let Some(a) = attrs(&view, APPOINTMENT) else {
@@ -137,29 +145,41 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 break;
             }
             asks = match groups.get(c) {
-                Some(g) => *g,
+                Some(g) => g.is_some(),
                 None => {
-                    let g = attrs(&sys.get(c)?, CALENDAR).and_then(|x| x.get("group"))
-                        == Some(&json!(true));
+                    let g = group_of(&sys.get(c)?);
+                    let is = g.is_some();
                     groups.insert(c.clone(), g);
-                    g
+                    is
                 }
             };
         }
         let replies = if asks {
-            answers(&*sys, &view, a, &attendees)?
+            given(&*sys, &view, a, &attendees)?
         } else {
             HashMap::new()
         };
-        for c in &asked {
-            let reply = replies.get(c).map(String::as_str);
+        for (c, person) in asked.iter().zip(&mut people) {
+            let answer = replies.get(c);
+            let reply = answer.map(|g| g.reply.as_str());
             let taken = if *c == organizer {
                 true
             } else if attendees.contains(c) {
                 reply != Some("declined")
             } else {
-                // invited through a group: busy once the person says so
-                matches!(reply, Some("accepted" | "tentative"))
+                // invited through a group: busy once the person says so, and as long as it belongs to it
+                match answer.filter(|g| g.reply != "declined") {
+                    Some(g) => {
+                        if !groups.contains_key(&g.via) {
+                            groups.insert(g.via.clone(), group_of(&sys.get(&g.via)?));
+                        }
+                        match &groups[&g.via] {
+                            Some(owner) => person.belongs(&*sys, owner)?,
+                            None => false,
+                        }
+                    }
+                    None => false,
+                }
             };
             if taken {
                 spans.entry(c).or_default().extend(&at);

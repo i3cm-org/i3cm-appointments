@@ -47,7 +47,8 @@ to the series (`changedFrom`, `originalStart`); the series leaves its original s
 ## Busy times
 
 `busyData` first reads the calendars asked for with the caller's rights. Only then it reads
-appointments, as the account `busy`, which can read and nothing else. It answers joined periods without
+appointments, as the account `busy`, which can read and nothing else. Whoever accepted as a member of an invited group is
+busy as long as they belong to it, also through another group. It answers joined periods without
 ids, titles or counts.
 
 ## Due tasks are asked for, not copied

@@ -88,6 +88,20 @@ pub(crate) fn error(id: &str, status: u16, description: &str, hint: &str, params
     json!({ "error_id": id, "status": status, "description": description, "hint": hint, "params": params }).to_string()
 }
 
+/// Lets only the schedules of the module go on: they run as its first account.
+pub(crate) fn schedule_only(host: &dyn Host) -> Result<(), String> {
+    if host.as_carrier("system")?.me() == host.me() {
+        return Ok(());
+    }
+    Err(error(
+        "appointments.module_only",
+        409,
+        "only the schedule of the module runs this",
+        "It runs by itself.",
+        json!({}),
+    ))
+}
+
 pub(crate) fn not_an_appointment() -> String {
     error(
         "appointments.not_an_appointment",

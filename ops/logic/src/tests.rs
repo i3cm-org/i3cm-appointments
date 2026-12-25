@@ -877,6 +877,9 @@ fn a_group_is_invited_as_one_and_answers_one_by_one() {
         .unwrap();
     assert_ne!(busy_of(&k, &carla, FROM, TO), json!([]));
     assert!(k.as_("ben").get(&id).is_err());
+    // whoever left the group is free again
+    k.w.borrow_mut().objects.remove("member");
+    assert_eq!(busy_of(&k, &carla, FROM, TO), json!([]));
 }
 
 #[test]
@@ -1643,6 +1646,13 @@ fn series(day: &str, rule: &str) -> Value {
     let mut v = at(day);
     v["recurrence"] = json!(rule);
     v
+}
+
+#[test]
+fn only_the_schedule_freezes() {
+    let (k, _) = office();
+    let r = k.call("freezePast", json!({}));
+    assert_eq!(error_of(r), "appointments.module_only");
 }
 
 fn freeze_past(k: &K) -> Value {

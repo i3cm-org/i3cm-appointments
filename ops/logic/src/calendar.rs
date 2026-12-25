@@ -5,6 +5,7 @@ use crate::{
     remind, text, written_by_module,
 };
 use serde_json::{Value, json};
+use std::collections::HashSet;
 
 const ORGANIZER: &str = "appointments:organizer";
 const INVITEE: &str = "appointments:invitee";
@@ -316,4 +317,40 @@ pub fn invited(host: &dyn Host, appointment: &Value, own: &str) -> Result<Option
     Ok(attendees
         .into_iter()
         .find(|a| mine.iter().any(|c| c["id"] == a.as_str())))
+}
+
+/// The owner of a calendar, and the groups it is in once someone asked.
+pub struct Person {
+    pub calendar: String,
+    groups: Option<HashSet<String>>,
+}
+
+impl Person {
+    pub fn new(calendar: String) -> Person {
+        Person {
+            calendar,
+            groups: None,
+        }
+    }
+
+    /// Whether the owner of the calendar is in a group, also through another group.
+    pub fn belongs(&mut self, sys: &dyn Host, group: &str) -> Result<bool, String> {
+        if self.groups.is_none() {
+            let mut seen = HashSet::new();
+            let mut open: Vec<String> = first(&sys.get(&self.calendar)?, "owner")
+                .into_iter()
+                .collect();
+            while let Some(x) = open.pop() {
+                for m in all_ends(sys, &x, "groupMemberships")? {
+                    if let Some(g) = first(&sys.get(&m)?, "group")
+                        && seen.insert(g.clone())
+                    {
+                        open.push(g);
+                    }
+                }
+            }
+            self.groups = Some(seen);
+        }
+        Ok(self.groups.as_ref().is_some_and(|g| g.contains(group)))
+    }
 }
