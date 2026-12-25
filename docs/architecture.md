@@ -50,6 +50,12 @@ to the series (`changedFrom`, `originalStart`); the series leaves its original s
 appointments, as the account `busy`, which can read and nothing else. It answers joined periods without
 ids, titles or counts.
 
+## Due tasks are asked for, not copied
+
+The calendar page lists open tasks of the module `tasks` assigned to the caller or one of their groups on the
+day they are due, with the caller's own rights and through the filter `@tasks:open`. Nothing of them is stored
+here. They keep nobody busy, and when they cannot be read the appointments show all the same.
+
 ## What is over is frozen
 
 The schedule `freezePast` freezes appointments some time after their last occurrence, as the account

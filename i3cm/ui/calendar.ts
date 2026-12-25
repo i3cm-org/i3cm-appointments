@@ -1,6 +1,6 @@
 import { I3cmElement, el } from "@i3cm/ui";
 import { appointmentForm, settingsForm, type Desk } from "./calendar-forms.ts";
-import { agenda, byDay, copyOf, dayKey, daysOf, directory, draftOf, op, range, shift, type Detail, type Draft, type Item, type Reply, type Settings, type View } from "./calendar-model.ts";
+import { agenda, byDay, copyOf, dayKey, daysOf, directory, draftOf, dues, op, range, shift, type Detail, type Draft, type Due, type Item, type Reply, type Settings, type View } from "./calendar-model.ts";
 
 /** Where a click on an entry goes: the object in the built-in view `_id`. */
 export function objectAddress(id: string): string {
@@ -12,8 +12,8 @@ const REPLIES: Reply[] = ["accepted", "tentative", "declined"];
 /**
  * `<appointments-calendar>`: the caller's appointments as a month, a week or a day, with answers to open
  * invitations, a form for new appointments and for those the caller organizes, and the settings of
- * the calendar. Without a calendar it offers
- * to open one. The attribute `view` starts with `month` or `day`; the week is the default. A click on a
+ * the calendar. What is due stands at the top of its day: open tasks of the caller and of their
+ * groups. Without a calendar it offers to open one. The attribute `view` starts with `month` or `day`; the week is the default. A click on a
  * date opens its day, where every entry has its buttons.
  *
  * The toolbar, the notes, the form and the grid are four nodes that stay; drawing anew replaces the
@@ -76,12 +76,14 @@ export class CalendarElement extends I3cmElement {
     const { from, to, days } = range(this.view, this.anchor);
     this.label(from, to);
     try {
-      const { calendar, items } = await agenda(this.api, from, to);
+      // the appointments show even when the tasks cannot be read
+      const [{ calendar, items }, due] = await Promise.all([agenda(this.api, from, to), dues(this.api, from, to).catch(() => null)]);
       if (mine !== this.seq) return;
       this.own = calendar;
       this.show("add", calendar !== null);
-      this.notes.replaceChildren();
-      this.body.replaceChildren(calendar ? this.grid(days, byDay(items, days)) : this.welcome());
+      const note = !calendar ? null : !due ? "due-unknown" : due.truncated ? "due-truncated" : null;
+      this.notes.replaceChildren(...(note ? [el("p", { class: "appt-hint" }, this.t(`appointments-calendar-${note}`))] : []));
+      this.body.replaceChildren(calendar ? this.grid(days, byDay(items, days), due?.items ?? new Map()) : this.welcome());
     } catch (e) {
       if (mine !== this.seq) return;
       this.body.replaceChildren();
@@ -152,7 +154,15 @@ export class CalendarElement extends I3cmElement {
       this.button(this.t("appointments-calendar-open"), () => void this.write(() => op(this.api, "openCalendar", {})), true));
   }
 
-  private grid(days: string[], items: Map<string, Item[]>): HTMLElement {
+  /** A task that is due: it leads to the task, where it is worked on. */
+  private due(d: Due): HTMLElement {
+    const at = d.at ? ` ${new Intl.DateTimeFormat(this.lang || undefined, { hour: "2-digit", minute: "2-digit" }).format(new Date(d.at))}` : "";
+    const text = `${this.t(`appointments-calendar-${d.deadline ? "deadline" : "due"}`)}${at}: ${d.title}`;
+    return el("div", { class: `appt-entry appt-due${d.deadline ? " appt-deadline" : ""}`, "data-task": d.id },
+      el("a", { class: "appt-entry-title", href: objectAddress(d.id), title: text }, text));
+  }
+
+  private grid(days: string[], items: Map<string, Item[]>, due: Map<string, Due[]>): HTMLElement {
     const weekday = new Intl.DateTimeFormat(this.lang || undefined, { weekday: "short" });
     const full = new Intl.DateTimeFormat(this.lang || undefined, { weekday: "long", day: "numeric", month: "long" });
     const today = dayKey(new Date());
@@ -175,6 +185,7 @@ export class CalendarElement extends I3cmElement {
       const cls = ["appt-day", d === today ? "appt-today" : "", this.view === "month" && date.getMonth() !== month ? "appt-other" : ""].filter(Boolean).join(" ");
       return el("div", { class: cls, "data-day": d, role: "group", "aria-label": full.format(date) },
         ...(single ? [] : [el("button", { class: "appt-date", type: "button", "aria-label": `${this.t("appointments-calendar-show-day")}: ${full.format(date)}`, onclick: () => show(date) }, String(date.getDate()))]),
+        (due.get(d) ?? []).map((x) => this.due(x)),
         (items.get(d) ?? []).map((i) => this.entry(i, d, days[0])));
     });
     return el("div", { class: `appt-grid appt-by-${this.view}` }, head, cells);

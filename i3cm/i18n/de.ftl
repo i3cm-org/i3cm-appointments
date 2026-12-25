@@ -181,3 +181,7 @@ appointments-calendar-remind-hint = Bei ganztägigen Terminen zählt die Zeit ab
 appointments-calendar-remind-off = Es gehen noch keine Erinnerungen hinaus: Die Verwaltung hat dafür noch kein Postfach eingerichtet, das senden kann.
 appointments-calendar-remind-no-address = An Ihrem Konto steht keine Mailadresse, an die eine Erinnerung gehen könnte.
 appointments-calendar-remind-problem = Die letzte Erinnerung ließ sich nicht verschicken. Bitte prüfen Sie die Mailadresse an Ihrem Konto.
+appointments-calendar-due = Fällig
+appointments-calendar-deadline = Frist
+appointments-calendar-due-unknown = Fällige Aufgaben ließen sich nicht laden.
+appointments-calendar-due-truncated = In diesem Zeitraum sind mehr Aufgaben fällig, als der Kalender zeigt.

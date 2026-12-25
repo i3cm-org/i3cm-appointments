@@ -71,10 +71,10 @@ async function setup(ops) {
   c.anchor = new Date(2027, 0, 5);
   const calls = [];
   const api = async (p, init = {}) => {
-    const name = p.split("/").at(-1).split("?")[0];
+    const name = p.includes("tasks%3ATask") ? "tasks" : p.split("?")[0].split("/").at(-1);
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push([name, body]);
-    const r = await ops[name]?.(body);
+    calls.push([name, body ?? new URLSearchParams(p.split("?")[1]).get("where")]);
+    const r = await (ops[name] ?? (name === "tasks" ? () => [] : undefined))?.(body);
     if (r === undefined) throw new ApiError(404, { error_id: "x", description: "no answer to " + p, hint: "a hint" });
     return { ok: true, status: 200, json: async () => r };
   };
@@ -338,10 +338,10 @@ test("a day: one column with the buttons, reached from a date of the month", asy
   await rest();
   assert.deepEqual(walk(c).map((e) => e.getAttribute?.("data-day")).filter(Boolean), ["2027-01-05"]);
   assert.ok(named(c, "appointments-calendar-edit"));
-  assert.equal(calls.at(-1)[1].from, "2027-01-04T23:00:00.000Z");
+  assert.equal(calls.findLast(([n]) => n === "agendaData")[1].from, "2027-01-04T23:00:00.000Z");
   press(named(c, "›"));
   await rest();
-  assert.equal(calls.at(-1)[1].from, "2027-01-05T23:00:00.000Z");
+  assert.equal(calls.findLast(([n]) => n === "agendaData")[1].from, "2027-01-05T23:00:00.000Z");
 });
 
 test("guests are added and removed, also in the occurrences moved on their own", () => {
@@ -487,4 +487,30 @@ test("a reminder is chosen in the settings, and the page says why none goes out"
   await rest();
   assert.deepEqual(calls.filter(([n]) => n === "setReminder")[1][1], {});
   assert.equal(says("problem"), false);
+});
+
+test("what is due stands at the top of its day and leads to the task", async () => {
+  const task = (id, a, ...more) => ({ id, parts: [{ type: "tasks:Task", attributes: a }, ...more.map((type) => ({ type, attributes: {} }))] });
+  const tasks = [
+    task("late", { subject: "Report", due: "2027-01-05T22:30:00Z" }),
+    task("early", { subject: "Objection", due: "2027-01-05T08:00:00Z" }, "tasks:Deadline"),
+    task("day", { subject: "Post", dueDate: "2027-01-05" }),
+  ];
+  const { c, calls } = await setup({
+    agendaData: () => ({ calendar: "me", items: [item({ start: "2027-01-05T07:00:00Z", end: "2027-01-05T08:00:00Z" })] }),
+    tasks: () => tasks.map(({ id }) => ({ id })), batch: (b) => ({ objects: tasks.filter((t) => b.ids.includes(t.id)) }),
+  });
+  const day = walk(c).find((e) => e.getAttribute?.("data-day") === "2027-01-05");
+  const entries = walk(day).filter((e) => /appt-entry( |$)/.test(e.getAttribute?.("class") ?? ""));
+  assert.deepEqual(entries.map((e) => e.getAttribute("data-task") ?? e.getAttribute("data-id")), ["day", "early", "late", "a"]);
+  assert.match(words(entries[1]), /calendar-deadline 09:00.*: Objection/);
+  assert.match(words(entries[0]), /calendar-due: Post/);
+  assert.match(walk(entries[0])[0].getAttribute("href"), /day/);
+  assert.match(calls.find(([n]) => n === "tasks")[1], /assignees = %me.*due < '2027-01-10T23:00:00.000Z'.*dueDate < '2027-01-11'/);
+});
+
+test("appointments show although the tasks cannot be read", async () => {
+  const { c } = await setup({ agendaData: () => ({ calendar: "me", items: [item({ start: "2027-01-05T07:00:00Z", end: "2027-01-05T08:00:00Z" })] }), tasks: () => undefined });
+  assert.match(words(c), /Site meeting/);
+  assert.match(words(c), /due-unknown/);
 });
