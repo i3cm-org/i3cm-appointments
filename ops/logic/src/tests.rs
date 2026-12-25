@@ -877,6 +877,63 @@ fn a_group_is_invited_as_one_and_answers_one_by_one() {
         .unwrap();
     assert_ne!(busy_of(&k, &carla, FROM, TO), json!([]));
     assert!(k.as_("ben").get(&id).is_err());
+    // whoever left the group is free again
+    k.w.borrow_mut().objects.remove("member");
+    assert_eq!(busy_of(&k, &carla, FROM, TO), json!([]));
+}
+
+#[test]
+fn whoever_leaves_one_of_two_invited_groups_still_takes_part() {
+    let (k, [_, _, carla, club]) = office();
+    with_mail(&k);
+    remind(&k, "carla", 60);
+    let put = |id: &str, o: Obj| drop(k.w.borrow_mut().objects.insert(id.into(), o));
+    let staff = json!({ "name": "Staff" }).as_object().unwrap().clone();
+    put(
+        "staff",
+        Obj {
+            types: [("base:Group".to_string(), staff)].into(),
+            ..Default::default()
+        },
+    );
+    put(
+        "m1",
+        Obj {
+            types: [("base:GroupMembership".to_string(), Map::new())].into(),
+            links: vec![
+                ("base:GroupMembership.member".into(), "carla".into()),
+                ("base:GroupMembership.group".into(), "staff".into()),
+            ],
+            ..Default::default()
+        },
+    );
+    // the calendar of the second group, like that of the first
+    let mut second = k.w.borrow().objects[&club].clone();
+    for (r, to) in &mut second.links {
+        if r == "appointments:Calendar.owner" {
+            *to = "staff".into();
+        }
+    }
+    put("staffcal", second);
+    let id = meet(&k, &[&club, "staffcal"], from_to("12:30", "13:00"));
+    k.as_("carla")
+        .call("respond", json!({ "id": id, "reply": "accepted" }))
+        .unwrap();
+    assert_ne!(
+        busy_of(&k, &carla, "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z"),
+        json!([])
+    );
+    k.w.borrow_mut().objects.remove("member");
+    assert_ne!(
+        busy_of(&k, &carla, "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z"),
+        json!([])
+    );
+    assert_eq!(run_due(&k).0["sent"], 1);
+    k.w.borrow_mut().objects.remove("m1");
+    assert_eq!(
+        busy_of(&k, &carla, "2026-12-24T00:00:00Z", "2026-12-25T00:00:00Z"),
+        json!([])
+    );
 }
 
 #[test]
@@ -1643,6 +1700,13 @@ fn series(day: &str, rule: &str) -> Value {
     let mut v = at(day);
     v["recurrence"] = json!(rule);
     v
+}
+
+#[test]
+fn only_the_schedule_freezes() {
+    let (k, _) = office();
+    let r = k.call("freezePast", json!({}));
+    assert_eq!(error_of(r), "appointments.module_only");
 }
 
 fn freeze_past(k: &K) -> Value {

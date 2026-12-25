@@ -48,7 +48,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
   /** Only for the module's second account: reads to compute busy times, and can grant nothing. */
   { name: "busyReader", rights: [
-    { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer"], room: "appointments" } ] },
+    { sign: "+", art: ["read"], types: ["appointments:Calendar", "appointments:Appointment", "appointments:Answer"], room: "appointments" },
+    // who left a group is no longer busy with its appointments
+    { sign: "+", art: ["read"], types: ["base:Account", "base:Group", "base:GroupMembership"], room: "root" } ] },
   /** Only for the module's third account: freezes what is long over, and can neither write nor grant. */
   { name: "freezer", rights: [
     { sign: "+", art: ["read", "freeze"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
@@ -110,7 +112,7 @@ export const operations: OperationDef[] = [
   { name: "respond", impersonates: ["system"], humanOnly: true },
   { name: "setReminder", impersonates: ["system"], humanOnly: true },
   { name: "remindDue", impersonates: ["system", "reminder"] },
-  { name: "freezePast", impersonates: ["freezer"] },
+  { name: "freezePast", impersonates: ["system", "freezer"] },
   { name: "guardConfig", hookOnly: true },
   { name: "busyData", impersonates: ["busy"], dataSource: true },
   { name: "agendaData", dataSource: true },

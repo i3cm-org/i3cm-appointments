@@ -1,5 +1,6 @@
 //! What others and the caller see: busy times without content, and the caller's agenda.
 
+use crate::calendar::Person;
 use crate::freeze::is_frozen;
 use crate::invite::{may_change, revision};
 use crate::time::{Span, Times, Window, joined, stamp, zone_named};
@@ -45,12 +46,6 @@ fn candidates(host: &dyn Host, w: &Window, cancelled: bool) -> Result<Vec<Value>
     )
 }
 
-/// A valid answer, and the attendee calendar it came through.
-pub struct Given {
-    pub reply: String,
-    pub via: String,
-}
-
 /// The valid answers of an appointment, by calendar: those given to its current revision, through an
 /// invitation that still stands.
 pub fn given(
@@ -58,30 +53,24 @@ pub fn given(
     view: &Value,
     a: &Map<String, Value>,
     attendees: &[String],
-) -> Result<HashMap<String, Given>, String> {
+) -> Result<HashMap<String, String>, String> {
     let mut out = HashMap::new();
     for x in end(host, view, "answers")? {
         let x = host.get(&x)?;
         if let (Some(v), Some(c)) = (attrs(&x, ANSWER), first(&x, "calendar"))
             && revision(v) == revision(a)
-            && let Some(via) = text(v, "via").filter(|v| attendees.iter().any(|c| c == v))
+            && text(v, "via").is_some_and(|v| attendees.iter().any(|c| c == v))
         {
-            let reply = text(v, "reply").unwrap_or_default().to_string();
-            let via = via.to_string();
-            out.insert(c, Given { reply, via });
+            out.insert(c, text(v, "reply").unwrap_or_default().to_string());
         }
     }
     Ok(out)
 }
 
-fn answers(
-    host: &dyn Host,
-    view: &Value,
-    a: &Map<String, Value>,
-    attendees: &[String],
-) -> Result<HashMap<String, String>, String> {
-    let given = given(host, view, a, attendees)?;
-    Ok(given.into_iter().map(|(c, g)| (c, g.reply)).collect())
+/// The group a calendar belongs to; `None` for that of a person.
+pub fn group_of(calendar: &Value) -> Option<String> {
+    let group = attrs(calendar, CALENDAR)?.get("group") == Some(&json!(true));
+    first(calendar, "owner").filter(|_| group)
 }
 
 /// When calendars are busy. The caller must read the calendars; the times come from the module's
@@ -112,8 +101,9 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
         may_change(host, id)?;
     }
     let sys = host.as_carrier("busy")?;
-    // which attendees are groups: someone of the calendars asked for may have answered for one
-    let mut groups: HashMap<String, bool> = HashMap::new();
+    // which attendees are groups, and whose: someone of the calendars asked for may have answered for one
+    let mut groups: HashMap<String, Option<String>> = HashMap::new();
+    let mut people: Vec<Person> = asked.iter().cloned().map(Person::new).collect();
     let mut spans: HashMap<&str, Vec<Span>> = HashMap::new();
     for view in candidates(&*sys, &w, false)? {
         let Some(a) = attrs(&view, APPOINTMENT) else {
@@ -137,29 +127,44 @@ pub fn busy(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 break;
             }
             asks = match groups.get(c) {
-                Some(g) => *g,
+                Some(g) => g.is_some(),
                 None => {
-                    let g = attrs(&sys.get(c)?, CALENDAR).and_then(|x| x.get("group"))
-                        == Some(&json!(true));
+                    let g = group_of(&sys.get(c)?);
+                    let is = g.is_some();
                     groups.insert(c.clone(), g);
-                    g
+                    is
                 }
             };
         }
         let replies = if asks {
-            answers(&*sys, &view, a, &attendees)?
+            given(&*sys, &view, a, &attendees)?
         } else {
             HashMap::new()
         };
-        for c in &asked {
+        for (c, person) in asked.iter().zip(&mut people) {
             let reply = replies.get(c).map(String::as_str);
             let taken = if *c == organizer {
                 true
             } else if attendees.contains(c) {
                 reply != Some("declined")
             } else {
-                // invited through a group: busy once the person says so
-                matches!(reply, Some("accepted" | "tentative"))
+                // invited through a group: busy once the person says so, and as long as it belongs to it
+                // to one of the groups invited, not only the one the answer came through
+                let mut taken = false;
+                if reply.is_some_and(|r| r != "declined") {
+                    for x in &attendees {
+                        if !groups.contains_key(x) {
+                            groups.insert(x.clone(), group_of(&sys.get(x)?));
+                        }
+                        if let Some(owner) = &groups[x]
+                            && person.belongs(&*sys, owner)?
+                        {
+                            taken = true;
+                            break;
+                        }
+                    }
+                }
+                taken
             };
             if taken {
                 spans.entry(c).or_default().extend(&at);
@@ -217,7 +222,7 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let organizes = Some(&organizer) == own.as_ref();
         let invited = !organizes && attendees.iter().any(|c| mine.contains(c));
         let reply = match &own {
-            Some(o) if invited => answers(host, &view, a, &attendees)?.remove(o),
+            Some(o) if invited => given(host, &view, a, &attendees)?.remove(o),
             _ => None,
         };
         for s in at {
@@ -264,7 +269,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let view = host.get(id)?;
     let a = attrs(&view, APPOINTMENT).ok_or_else(not_an_appointment)?;
     let invited = end(host, &view, "attendees")?;
-    let mut replies = answers(host, &view, a, &invited)?;
+    let mut replies = given(host, &view, a, &invited)?;
     // a calendar the caller cannot read stays in the list without a name
     let row = |c: &String, reply: Option<String>| {
         let seen = host.get(c).ok();

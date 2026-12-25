@@ -2,11 +2,12 @@
 //! due. What a person was reminded of is kept by occurrence, so that a late invitation and a new time
 //! are still told, and nothing is told twice.
 
+use crate::calendar::Person;
 use crate::time::{Span, Times, Window, instant, time, zone_named};
-use crate::view::{Given, given, in_window};
+use crate::view::{given, group_of, in_window};
 use crate::{
-    APPOINTMENT, CALENDAR, CONFIG, Host, REMINDER, all, all_ends, attrs, calendar, created, end,
-    error, first, link, local, text,
+    APPOINTMENT, CONFIG, Host, REMINDER, all, all_ends, attrs, calendar, created, end, error,
+    first, link, local, schedule_only, text,
 };
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Tz;
@@ -203,7 +204,7 @@ struct Who {
     attendees: Vec<String>,
     /// Whether a group is among them.
     group: Option<bool>,
-    given: Option<HashMap<String, Given>>,
+    given: Option<HashMap<String, String>>,
 }
 
 /// Where among the ids, which are random, a run starts: each minute somewhere else. The steps of the
@@ -314,9 +315,7 @@ impl Run<'_> {
         if let Some(g) = self.groups.get(calendar) {
             return Ok(g.clone());
         }
-        let view = self.sys.get(calendar)?;
-        let group = attrs(&view, CALENDAR).and_then(|c| c.get("group")) == Some(&json!(true));
-        let g = first(&view, "owner").filter(|_| group);
+        let g = group_of(&self.sys.get(calendar)?);
         self.groups.insert(calendar.to_string(), g.clone());
         Ok(g)
     }
@@ -359,45 +358,21 @@ impl Run<'_> {
         let Some(answer) = answer else {
             return Ok(invited.then_some(true));
         };
-        if answer.reply == "declined" {
+        if answer == "declined" {
             return Ok(None);
         }
-        let via = answer.via.clone();
-        if !invited {
-            match self.group(&via)? {
-                Some(g) if person.belongs(self.sys, &g)? => {}
-                _ => return Ok(None),
+        if invited {
+            return Ok(Some(false));
+        }
+        // one of the groups invited, not only the one the answer came through
+        for c in self.appointments[of].attendees.clone() {
+            if let Some(g) = self.group(&c)?
+                && person.belongs(self.sys, &g)?
+            {
+                return Ok(Some(false));
             }
         }
-        Ok(Some(false))
-    }
-}
-
-struct Person {
-    calendar: String,
-    groups: Option<HashSet<String>>,
-}
-
-impl Person {
-    /// Whether the owner of the calendar is in a group, also through another group.
-    fn belongs(&mut self, sys: &dyn Host, group: &str) -> Result<bool, String> {
-        if self.groups.is_none() {
-            let mut seen = HashSet::new();
-            let mut open: Vec<String> = first(&sys.get(&self.calendar)?, "owner")
-                .into_iter()
-                .collect();
-            while let Some(x) = open.pop() {
-                for m in all_ends(sys, &x, "groupMemberships")? {
-                    if let Some(g) = first(&sys.get(&m)?, "group")
-                        && seen.insert(g.clone())
-                    {
-                        open.push(g);
-                    }
-                }
-            }
-            self.groups = Some(seen);
-        }
-        Ok(self.groups.as_ref().is_some_and(|g| g.contains(group)))
+        Ok(None)
     }
 }
 
@@ -431,15 +406,7 @@ fn ahead(key: &str, now: DateTime<Utc>, zone: Tz) -> bool {
 /// Schedule: sends each person one mail with all that is due and not told yet.
 pub fn due(host: &dyn Host) -> Result<Value, String> {
     // two runs at a time would fail each other at the mailbox
-    if host.as_carrier("system")?.me() != host.me() {
-        return Err(error(
-            "appointments.module_only",
-            409,
-            "only the schedule of the module runs this",
-            "Reminders go out by themselves.",
-            json!({}),
-        ));
-    }
+    schedule_only(host)?;
     let sys = host.as_carrier("reminder")?;
     let now = sys.now();
     let mailbox = match mailbox(&*sys)? {
@@ -488,10 +455,7 @@ pub fn due(host: &dyn Host) -> Result<Value, String> {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        let mut person = Person {
-            calendar,
-            groups: None,
-        };
+        let mut person = Person::new(calendar);
         let mut news = vec![];
         for n in 0..run.coming.len() {
             let Coming { begin, span, of } = run.coming[n];
