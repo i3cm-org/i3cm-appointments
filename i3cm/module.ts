@@ -110,7 +110,7 @@ export const hooks: HookDef[] = [
   { type: "appointments:Appointment", on: "create", phase: "after", op: "onAppointmentStep" },
   { type: "appointments:Appointment", on: "update", phase: "after", op: "onAppointmentStep" },
   { type: "appointments:Appointment", on: "delete", phase: "before", op: "guardDelete" },
-  { type: "appointments:Appointment", phase: "transaction", on: ["create", "update", "attach", "link", "unlink"], op: "checkAppointments" },
+  { type: "appointments:Appointment", phase: "transaction", on: ["create", "update", "attach", "link", "unlink", "part"], op: "checkAppointments" },
   { type: "appointments:Answer", phase: "transaction", on: ["create", "update", "attach", "detach", "delete", "link", "unlink"], op: "checkAnswers" },
   { type: "appointments:Calendar", phase: "transaction", on: ["create", "update", "attach", "detach", "delete"], op: "checkCalendars" },
 ];

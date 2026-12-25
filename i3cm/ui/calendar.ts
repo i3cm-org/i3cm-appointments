@@ -10,10 +10,11 @@ export function objectAddress(id: string): string {
 const REPLIES: Reply[] = ["accepted", "tentative", "declined"];
 
 /**
- * `<appointments-calendar>`: the caller's appointments as a month or a week, with answers to open
+ * `<appointments-calendar>`: the caller's appointments as a month, a week or a day, with answers to open
  * invitations, a form for new appointments and for those the caller organizes, and the settings of
  * the calendar. Without a calendar it offers
- * to open one. The attribute `view="month"` starts with the month; the week is the default.
+ * to open one. The attribute `view` starts with `month` or `day`; the week is the default. A click on a
+ * date opens its day, where every entry has its buttons.
  *
  * The toolbar, the notes, the form and the grid are four nodes that stay; drawing anew replaces the
  * content of the grid, so that neither the focus nor what someone typed gets lost.
@@ -23,7 +24,7 @@ export class CalendarElement extends I3cmElement {
   anchor: Date = new Date();
   private own: string | null = null;
   private seq = 0;
-  /** The form that is open: `add`, `settings` or the id of an appointment. */
+  /** The form that is open: `add`, `settings`, or the id of an appointment with its occurrence. */
   private formOpen: string | null = null;
   /** Counts the forms, so that one closed meanwhile neither closes nor redraws the next. */
   private formNo = 0;
@@ -38,7 +39,8 @@ export class CalendarElement extends I3cmElement {
   override update(): void {
     if (!this.api) return;
     if (!this.bar) {
-      this.view = this.getAttribute("view") === "month" ? "month" : "week";
+      const start = this.getAttribute("view");
+      this.view = start === "month" || start === "day" ? start : "week";
       this.build();
     }
     void this.refresh();
@@ -51,15 +53,16 @@ export class CalendarElement extends I3cmElement {
     this.controls = {
       back: button("‹", step(-1)),
       on: button("›", step(1)),
+      day: button(this.t("appointments-calendar-day"), go(() => (this.view = "day"))),
       week: button(this.t("appointments-calendar-week"), go(() => (this.view = "week"))),
       month: button(this.t("appointments-calendar-month"), go(() => (this.view = "month"))),
       add: this.button(this.t("appointments-calendar-new"), () => void this.act(() => this.begin()), true),
       settings: button(this.t("appointments-calendar-settings"), () => void this.act(() => this.open("settings", (desk) => this.settings(desk)))),
     };
     this.heading = el("strong", { class: "appt-title", "aria-live": "polite" });
-    const { back, on, week, month, add, settings } = this.controls;
+    const { back, on, day, week, month, add, settings } = this.controls;
     this.bar = el("div", { class: "appt-toolbar" }, back,
-      button(this.t("appointments-calendar-today"), go(() => (this.anchor = new Date()))), on, this.heading, week, month, add, settings);
+      button(this.t("appointments-calendar-today"), go(() => (this.anchor = new Date()))), on, this.heading, day, week, month, add, settings);
     this.notes = el("div", { class: "appt-notes", role: "alert" });
     this.formBox = el("div", { class: "appt-form-box" });
     this.body = el("div", { class: "appt-body" });
@@ -92,10 +95,10 @@ export class CalendarElement extends I3cmElement {
 
   private label(from: Date, to: Date): void {
     const month = this.view === "month";
-    const fmt = new Intl.DateTimeFormat(this.lang || undefined, month ? { month: "long", year: "numeric" } : { day: "numeric", month: "short", year: "numeric" });
+    const fmt = new Intl.DateTimeFormat(this.lang || undefined, month ? { month: "long", year: "numeric" } : this.view === "day" ? { weekday: "long", day: "numeric", month: "long", year: "numeric" } : { day: "numeric", month: "short", year: "numeric" });
     const last = new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1);
-    this.heading.replaceChildren(month ? fmt.format(this.anchor) : `${fmt.format(from)} – ${fmt.format(last)}`);
-    for (const v of ["week", "month"] as const) {
+    this.heading.replaceChildren(this.view !== "week" ? fmt.format(this.anchor) : `${fmt.format(from)} – ${fmt.format(last)}`);
+    for (const v of ["day", "week", "month"] as const) {
       this.controls[v].setAttribute("aria-pressed", String(this.view === v));
       this.controls[v].setAttribute("appearance", this.view === v ? "primary" : "secondary");
     }
@@ -153,15 +156,27 @@ export class CalendarElement extends I3cmElement {
     const full = new Intl.DateTimeFormat(this.lang || undefined, { weekday: "long", day: "numeric", month: "long" });
     const today = dayKey(new Date());
     const month = this.anchor.getMonth();
-    const head = days.slice(0, 7).map((d) => el("div", { class: "appt-weekday", "aria-hidden": "true" }, weekday.format(new Date(`${d}T12:00:00`))));
+    const single = this.view === "day";
+    const show = (date: Date) => {
+      this.anchor = date;
+      this.view = "day";
+      const drawn = this.refresh(), mine = this.seq;
+      void drawn.then(() => {
+        // the date pressed is gone with the grid; whoever went on elsewhere keeps the focus
+        const at = document.activeElement;
+        if (mine === this.seq && (!at || at === document.body || !at.isConnected)) (this.controls.day as { focus?: () => void }).focus?.();
+      });
+    };
+    // the heading of a single day names it already
+    const head = single ? [] : days.slice(0, 7).map((d) => el("div", { class: "appt-weekday", "aria-hidden": "true" }, weekday.format(new Date(`${d}T12:00:00`))));
     const cells = days.map((d) => {
       const date = new Date(`${d}T12:00:00`);
       const cls = ["appt-day", d === today ? "appt-today" : "", this.view === "month" && date.getMonth() !== month ? "appt-other" : ""].filter(Boolean).join(" ");
       return el("div", { class: cls, "data-day": d, role: "group", "aria-label": full.format(date) },
-        el("div", { class: "appt-date", "aria-hidden": "true" }, String(date.getDate())),
+        ...(single ? [] : [el("button", { class: "appt-date", type: "button", "aria-label": `${this.t("appointments-calendar-show-day")}: ${full.format(date)}`, onclick: () => show(date) }, String(date.getDate()))]),
         (items.get(d) ?? []).map((i) => this.entry(i, d, days[0])));
     });
-    return el("div", { class: `appt-grid appt-${this.view}` }, head, cells);
+    return el("div", { class: `appt-grid appt-by-${this.view}` }, head, cells);
   }
 
   private entry(i: Item, day: string, firstShown: string): HTMLElement {
@@ -173,7 +188,7 @@ export class CalendarElement extends I3cmElement {
     const label = this.t(`appointments-calendar-state-${i.organizes && state === "accepted" ? "organizes" : state}`);
     const name = `${clock}${i.title}, ${label}`;
     const link = el("a", { class: "appt-entry-title", href: objectAddress(i.id), title: name, "aria-label": name }, `${clock}${i.title}`);
-    const detail = this.view === "week" && begins;
+    const detail = this.view !== "month" && begins;
     const where = detail && i.location ? [el("div", { class: "appt-where" }, i.location)] : [];
     const answer = async (r: Reply) => {
       const done = await this.write(() => op(this.api, "respond", { id: i.id, reply: r }));
@@ -212,13 +227,13 @@ export class CalendarElement extends I3cmElement {
     return this.open("add", async (desk) => {
       const { calendars, truncated } = await directory(this.api, this.own);
       const today = dayKey(new Date()), { days } = range(this.view, this.anchor);
-      const draft: Draft = { title: "", day: days.includes(today) ? today : days[0], last: "", from: "10:00", until: "11:00", allDay: false, location: "", repeat: "", attendees: [] };
+      const draft: Draft = { title: "", day: days.includes(today) ? today : days[0], last: "", from: "10:00", until: "11:00", allDay: false, location: "", repeat: "", attendees: [], guests: [] };
       return appointmentForm(desk, draft, calendars, truncated);
     });
   }
 
   private edit(i: Item): Promise<void> {
-    return this.open(i.id, async (desk) => {
+    return this.open(`${i.id} ${i.occurrence}`, async (desk) => {
       const [detail, { calendars, truncated }] = await Promise.all([
         op<Detail>(this.api, "appointmentData", { id: i.id }), directory(this.api, this.own)]);
       return appointmentForm(desk, draftOf(i, detail), calendars, truncated, { item: i, detail });
@@ -257,7 +272,7 @@ export class CalendarElement extends I3cmElement {
     this.formBox.replaceChildren();
     this.notes.replaceChildren();
     const back = from === "settings" ? this.controls.settings
-      : from === "add" ? this.controls.add : this.body.querySelector<HTMLElement>(`[data-id="${from}"] a`) ?? this.controls.add;
+      : from === "add" ? this.controls.add : this.body.querySelector<HTMLElement>(`[data-id="${from?.split(" ")[0]}"] a`) ?? this.controls.add;
     (back as { focus?: () => void }).focus?.();
   }
 }

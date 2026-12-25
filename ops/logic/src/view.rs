@@ -217,6 +217,19 @@ pub fn agenda(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "calendar": own, "items": items.into_iter().map(|(_, i)| i).collect::<Vec<_>>() }))
 }
 
+/// The guests of an appointment; a reply counts while it was given to the current revision.
+fn guests_of(host: &dyn Host, view: &Value, a: &Map<String, Value>) -> Result<Vec<Value>, String> {
+    let mut out = vec![];
+    for id in end(host, view, "guests")? {
+        let Ok(v) = host.get(&id) else { continue };
+        if let Some(g) = attrs(&v, GUEST) {
+            let reply = text(g, "reply").filter(|_| revision(g) == revision(a));
+            out.push(json!({ "id": id, "name": text(g, "name"), "email": text(g, "email"), "reply": reply }));
+        }
+    }
+    Ok(out)
+}
+
 /// One appointment with who is invited and the answers that count, with the caller's rights.
 pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = param(params, "id")?;
@@ -247,13 +260,8 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .iter()
         .map(|(c, r)| row(c, Some(r.clone())))
         .collect();
-    let mut guests = vec![];
-    for g in end(host, &view, "guests")? {
-        if let Some(g) = attrs(&host.get(&g)?, GUEST) {
-            let reply = text(g, "reply").filter(|_| revision(g) == revision(a));
-            guests.push(json!({ "name": text(g, "name"), "reply": reply }));
-        }
-    }
+    let guests = guests_of(host, &view, a)?;
+    let may_change = host.may(id, "write")?;
     // the occurrences moved on their own that still stand: what is done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {
@@ -264,12 +272,20 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         if text(m, "status") != Some("cancelled")
             && first(&v, "organizer") == first(&view, "organizer")
         {
-            moved.push(json!({ "id": x, "title": text(m, "title"), "location": text(m, "location"), "attendees": end(host, &v, "attendees")? }));
+            moved.push(json!({
+                "id": x, "title": text(m, "title"), "location": text(m, "location"),
+                "attendees": end(host, &v, "attendees")?, "guests": if may_change { guests_of(host, &v, m)? } else { vec![] },
+            }));
         }
     }
+    // where whoever changes the appointment creates a further guest
+    let room = match first(&view, "organizer") {
+        Some(c) if may_change => first(&host.get(&c)?, "ownRoom"),
+        _ => None,
+    };
     let mut out = json!({
         "id": id, "title": text(a, "title"), "location": text(a, "location"), "status": a.get("status"), "moved": moved,
-        "series": text(a, "recurrence").is_some(), "mayChange": host.may(id, "write")?,
+        "series": text(a, "recurrence").is_some(), "mayChange": may_change, "room": room,
         "attendees": attendees, "throughGroups": through, "guests": guests,
     });
     for k in ["start", "end", "firstDay", "lastDay", "recurrence"] {

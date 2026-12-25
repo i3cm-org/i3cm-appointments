@@ -6,13 +6,16 @@
     .appt-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--colorNeutralStroke2, #e0e0e0); border: 1px solid var(--colorNeutralStroke2, #e0e0e0); }
     .appt-weekday { background: var(--colorNeutralBackground3, #f0f0f0); padding: 4px 6px; font-weight: var(--fontWeightSemibold, 600); font-size: smaller; }
     .appt-day { background: var(--colorNeutralBackground1, #fff); min-height: 6em; padding: 2px 4px; overflow: hidden; }
-    .appt-week .appt-day { min-height: 24em; }
+    .appt-by-week .appt-day { min-height: 24em; }
+    .appt-by-day { grid-template-columns: minmax(0, 1fr); }
+    .appt-by-day .appt-day { min-height: 12em; padding: 6px 8px; }
     .appt-other { background: var(--colorNeutralBackground2, #f8f8f8); color: var(--colorNeutralForeground3, #707070); }
-    .appt-date { font-size: smaller; text-align: right; }
+    .appt-date { display: block; margin-left: auto; padding: 0 4px; min-width: 24px; min-height: 24px; text-align: right; border: 0; background: none; color: inherit; font: inherit; font-size: smaller; cursor: pointer; }
+    .appt-date:hover, .appt-date:focus-visible { text-decoration: underline; }
     .appt-today .appt-date { color: var(--colorBrandForeground1, #0f6cbd); font-weight: var(--fontWeightBold, 700); }
     .appt-entry { margin: 2px 0; padding: 1px 4px; border-left: 4px solid var(--colorBrandStroke1, #0f6cbd); border-radius: 2px; background: var(--colorNeutralBackground3, #f3f3f3); font-size: smaller; }
     .appt-entry-title { display: block; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; }
-    .appt-month .appt-entry-title { white-space: nowrap; }
+    .appt-by-month .appt-entry-title { white-space: nowrap; }
     .appt-is-outstanding { border-left-style: dashed; }
     .appt-is-tentative { border-left-style: dotted; }
     .appt-is-declined, .appt-is-cancelled { border-left-color: var(--colorNeutralStroke1, #c0c0c0); color: var(--colorNeutralForeground3, #707070); }
@@ -26,6 +29,7 @@
     .appt-question { flex-basis: 100%; margin: 0; font-weight: var(--fontWeightSemibold, 600); }
     .appt-field { display: grid; gap: 2px; font-size: smaller; }
     .appt-people { display: flex; flex-wrap: wrap; gap: 4px 12px; flex-basis: 100%; max-height: 10em; overflow: auto; }
+    .appt-guests { flex-basis: 100%; margin: 0; padding-left: 1.2em; }
     .appt-busy { flex-basis: 100%; margin: 0; }
     .appt-busy, .appt-error { color: var(--colorPaletteRedForeground1, #b10e1c); }
   </style>

@@ -6,7 +6,7 @@ import { fetchAll } from "@i3cm/ui";
 /** The caller's authenticated fetch (the frame's `api`): resolves with the response, rejects on errors. */
 export type Fetch = (path: string, init?: RequestInit) => Promise<{ json(): Promise<unknown> }>;
 
-export type View = "month" | "week";
+export type View = "month" | "week" | "day";
 export type Reply = "accepted" | "tentative" | "declined";
 
 /** One occurrence as `agendaData` lists it: either `start` and `end`, or `firstDay` and `lastDay`. */
@@ -44,9 +44,10 @@ export function startOfWeek(d: Date): Date {
   return plus(d, -((d.getDay() + 6) % 7));
 }
 
-/** The days a view shows around `anchor`: a month as whole weeks, or one week. `to` is the midnight
- *  after the last day. */
+/** The days a view shows around `anchor`: a month as whole weeks, one week, or one day. `to` is the
+ *  midnight after the last day. */
 export function range(view: View, anchor: Date): { from: Date; to: Date; days: string[] } {
+  if (view === "day") return { from: plus(anchor, 0), to: plus(anchor, 1), days: [dayKey(anchor)] };
   const from = startOfWeek(view === "week" ? anchor : new Date(anchor.getFullYear(), anchor.getMonth(), 1));
   const to = plus(startOfWeek(view === "week" ? anchor : new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0)), 7);
   const days: string[] = [];
@@ -54,9 +55,9 @@ export function range(view: View, anchor: Date): { from: Date; to: Date; days: s
   return { from, to, days };
 }
 
-/** The anchor one month or week earlier (`step` -1) or later (+1). */
+/** The anchor one month, week or day earlier (`step` -1) or later (+1). */
 export function shift(view: View, anchor: Date, step: number): Date {
-  return view === "week" ? plus(anchor, 7 * step) : new Date(anchor.getFullYear(), anchor.getMonth() + step, 1);
+  return view !== "month" ? plus(anchor, (view === "week" ? 7 : 1) * step) : new Date(anchor.getFullYear(), anchor.getMonth() + step, 1);
 }
 
 /** The local days an occurrence touches. One that ends at midnight does not touch the next day. */
@@ -78,12 +79,25 @@ export function byDay(items: Item[], days: string[]): Map<string, Item[]> {
   return m;
 }
 
-/** Runs an operation or data source of the module. */
+/** The write whose answer is still missing. The same write sent again keeps its key, so that the
+ *  server does not write twice when only the answer got lost. */
+let pending: { what: string; key: string } | null = null;
+
+async function post(api: Fetch, path: string, content: object, writes: boolean): Promise<unknown> {
+  const body = JSON.stringify(content), what = `${path} ${body}`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (writes) {
+    if (pending?.what !== what) pending = { what, key: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}` };
+    headers["Idempotency-Key"] = pending.key;
+  }
+  const r = await (await api(path, { method: "POST", headers, body })).json();
+  if (writes && pending?.what === what) pending = null;
+  return r;
+}
+
+/** Runs an operation or data source (`…Data`) of the module. */
 export async function op<T>(api: Fetch, name: string, params: object): Promise<T> {
-  const r = await api(`/v1/modules/appointments/ops/${name}`, {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
-  });
-  return (await r.json()) as T;
+  return (await post(api, `/v1/modules/appointments/ops/${name}`, params, !name.endsWith("Data"))) as T;
 }
 
 /** The caller's occurrences between two midnights, and its calendar (`null` before it opened one). */
@@ -99,9 +113,12 @@ export async function directory(api: Fetch, own: string | null): Promise<{ calen
   return { calendars, truncated };
 }
 
+/** Someone without an account; `id` once the guest stands at the appointment. */
+export interface GuestEntry { id?: string; name: string; email: string }
+
 /** What the form holds: a local day and local times, or whole days. `last` is the day it ends, empty
  *  when that is `day`. */
-export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[] }
+export interface Draft { title: string; day: string; last: string; from: string; until: string; allDay: boolean; location: string; repeat: "" | "DAILY" | "WEEKLY" | "MONTHLY"; attendees: string[]; guests: GuestEntry[] }
 
 /** Whether the local times of a draft exist on its day: when summer time begins, an hour does not. */
 export function exists(d: Draft): boolean {
@@ -122,6 +139,14 @@ export function periodOf(d: Draft): Period | null {
   return { start: start.toISOString(), end: end.toISOString() };
 }
 
+const valuesOf = (g: GuestEntry) => ({ name: g.name, ...(g.email ? { email: g.email } : {}) });
+
+/** The guest someone typed: without a name the address stands for it; `null` when both are empty. */
+export function guestOf(name: string, email: string): GuestEntry | null {
+  const [n, e] = [name.trim(), email.trim()];
+  return n || e ? { name: n || e, email: e } : null;
+}
+
 /** The parameters of `schedule` for a draft, in the time zone of the browser. */
 export function request(d: Draft, zone: string): object | null {
   const p = periodOf(d);
@@ -131,6 +156,7 @@ export function request(d: Draft, zone: string): object | null {
     ...(d.allDay ? {} : { zone }),
     ...(d.location.trim() ? { location: d.location.trim() } : {}),
     ...(d.repeat ? { recurrence: `FREQ=${d.repeat}` } : {}),
+    ...(d.guests.length ? { guests: d.guests.map(valuesOf) } : {}),
   };
 }
 
@@ -168,6 +194,8 @@ export async function busyDuring(api: Fetch, d: Draft, except?: string): Promise
 
 export interface Attendee { calendar: string; name: string | null; group: boolean; reply: Reply | null }
 
+export interface Guest { id: string; name: string; email: string | null; reply: Reply | null }
+
 /** An appointment as `appointmentData` gives it. */
 export interface Detail {
   id: string;
@@ -177,8 +205,10 @@ export interface Detail {
   mayChange: boolean;
   attendees: Attendee[];
   throughGroups: Attendee[];
-  guests: { name: string; reply: Reply | null }[];
-  moved: { id: string; title: string; location: string | null; attendees: string[] }[];
+  guests: Guest[];
+  moved: { id: string; title: string; location: string | null; attendees: string[]; guests: Guest[] }[];
+  /** Where whoever may change the appointment creates a further guest. */
+  room: string | null;
   start?: string;
   firstDay?: string;
 }
@@ -191,6 +221,7 @@ export function draftOf(i: Item, detail: Detail): Draft {
     title: detail.title, day, last: last === day ? "" : last,
     from: i.start ? clock(i.start) : "", until: i.end ? clock(i.end) : "", allDay: !!i.firstDay,
     location: detail.location ?? "", repeat: "", attendees: detail.attendees.map((a) => a.calendar),
+    guests: detail.guests.map((g) => ({ id: g.id, name: g.name, email: g.email ?? "" })),
   };
 }
 
@@ -202,12 +233,13 @@ export function isFirst(i: Item, detail: Detail): boolean {
 /** What a change of a series means: this occurrence, or the series. */
 export type Scope = "one" | "all";
 const APPOINTMENT = "appointments:Appointment";
+const GUEST = "appointments:Guest";
 
 /** What to send for a changed draft: an operation, or an order. `null` when nothing changed,
  *  `undefined` when the draft is incomplete. Only what changed is written: a time written again
  *  would ask everyone to answer anew. What changes in a whole series changes in the occurrences
  *  `apart` that were moved on their own as well, unless they had a title or place of their own. */
-export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detail["moved"] = []): { op: string; params: object } | { order: object[] } | null | undefined {
+export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detail["moved"] = [], room: string | null = null): { op: string; params: object } | { order: object[] } | null | undefined {
   const title = d.title.trim(), location = d.location.trim();
   if (!title) return undefined;
   const end = (x: Draft) => x.last || x.day;
@@ -232,6 +264,24 @@ export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detai
   const order: object[] = Object.keys(values).length ? [{ op: "update", id: i.id, types: { [APPOINTMENT]: values } }] : [];
   for (const c of was.attendees) if (!d.attendees.includes(c)) order.push({ op: "unlink", id: i.id, end: "attendees", target: c });
   for (const c of d.attendees) if (!was.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: i.id, to: c });
+  const kept = new Set(d.guests.map((g) => g.id));
+  const alike = (g: GuestEntry) => (x: { name: string; email: string | null }) => x.name === g.name && (x.email ?? "") === g.email;
+  /** Takes one alike guest out of the list, if there is one. */
+  const take = <T extends { name: string; email: string | null }>(list: T[], g: GuestEntry): T | undefined => {
+    const n = list.findIndex(alike(g));
+    return n < 0 ? undefined : list.splice(n, 1)[0];
+  };
+  const gone = was.guests.filter((g) => !kept.has(g.id));
+  // removed and typed again: the guest stays, with the reply
+  const added = d.guests.filter((g) => !g.id && !take(gone, g));
+  const welcome = (to: string, guests: GuestEntry[]) => {
+    for (const g of guests) {
+      const ref = `guest${order.length}`;
+      order.push({ op: "create", ref, room, types: { [GUEST]: valuesOf(g) } }, { op: "link", reference: `${GUEST}.visit`, from: ref, to });
+    }
+  };
+  for (const g of gone) order.push({ op: "delete", id: g.id });
+  welcome(i.id, added);
   for (const m of order.length && i.series ? apart : []) {
     const own: Record<string, string | null> = {};
     if ("title" in values && m.title === was.title) own.title = title;
@@ -239,6 +289,12 @@ export function change(i: Item, was: Draft, d: Draft, scope: Scope, apart: Detai
     if (Object.keys(own).length) order.push({ op: "update", id: m.id, types: { [APPOINTMENT]: own } });
     for (const c of was.attendees) if (!d.attendees.includes(c) && m.attendees.includes(c)) order.push({ op: "unlink", id: m.id, end: "attendees", target: c });
     for (const c of d.attendees) if (!was.attendees.includes(c) && !m.attendees.includes(c)) order.push({ op: "link", reference: `${APPOINTMENT}.attendees`, from: m.id, to: c });
+    const there = [...m.guests];
+    for (const g of gone) {
+      const same = take(there, g);
+      if (same) order.push({ op: "delete", id: same.id });
+    }
+    welcome(m.id, added.filter((g) => !take(there, g)));
   }
   return order.length ? { order } : null;
 }
@@ -257,7 +313,7 @@ export function cancelling(ids: string[]): object[] {
 
 /** Writes several operations as one order: all of them or none. */
 export async function order(api: Fetch, ops: object[]): Promise<void> {
-  await api("/v1/orders", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ops }) });
+  await post(api, "/v1/orders", { ops }, true);
 }
 
 /** What `settingsData` tells; `groupsWithout` is `null` for whoever opens no calendars for others. */

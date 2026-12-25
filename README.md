@@ -19,8 +19,8 @@ documents and mail as basic functions. This module needs only the base.
 - **Series.** A series is one appointment with a rule. One occurrence can be left out or moved, and a
   series ends at a day without touching what took place.
 - **Sharing.** Whoever wants to show more shares what they organize with a colleague or a group.
-- **A calendar page.** Week and month, answers to invitations, and a form for a new appointment that
-  names who is busy at that time.
+- **A calendar page.** Day, week and month, answers to invitations, and forms for new and existing
+  appointments, with guests, that name who is busy at that time.
 - **Calendar files.** An appointment can be read as an iCalendar file.
 
 Not there yet: mail to guests, deadlines of tasks in the calendar, reminders, synchronisation with calendars outside.
