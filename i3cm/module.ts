@@ -1,7 +1,7 @@
 import type { ProfileDef, OperationDef, HookDef, CarrierDef, FilterDef, ScheduleDef } from "@i3cm/lib";
 
 /** Appointments with several participants, for other modules to use. Requires only the base. */
-export const module = { name: "appointments", requires: ["base"], version: "0.1.0-alpha.1", minKernel: "0.13.0-alpha.2" };
+export const module = { name: "appointments", requires: ["base"], version: "0.1.0-alpha.1", minKernel: "0.13.0-alpha.3" };
 /** `directory`: the calendars, readable for every member. `calendars`: two rooms per calendar, made by
  *  the module. `appointments` itself takes an appointment whose last placement would otherwise end. */
 export const rooms: string[] = ["appointments", "appointments/directory", "appointments/calendars"];
