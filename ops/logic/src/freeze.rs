@@ -31,7 +31,7 @@ pub fn still_open(view: &Value) -> Result<(), String> {
     Err(error(
         "appointments.frozen",
         409,
-        "the appointment is long over and can no longer be changed",
+        "the appointment is long over and can no longer be changed or deleted",
         "Copy it to make a new one.",
         json!({}),
     ))

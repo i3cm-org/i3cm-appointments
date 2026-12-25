@@ -1,10 +1,12 @@
 # CI of the appointments module (i3cm/ declarative part, ops/ WASM component), from the shared
-# template of i3cm-org/.github. Checks every push. There is no release job yet.
+# template of i3cm-org/.github. Checks every push; on a tag v<x.y.z> packs the module (unsigned) in
+# the build, then signs it on a GitHub-hosted runner and publishes it.
 name: ci
 
 on:
   push:
     branches: ["**"]
+    tags: ["v[0-9]*"]
   workflow_dispatch:
 
 permissions:
@@ -24,4 +26,21 @@ jobs:
       # the component crate only builds for wasm32-wasip2; the logic crate holds the tests
       test-command: cargo test --locked -p appointments-logic
       clippy-args: -p appointments-logic --all-targets -- -D warnings
-      kernel-ref: v0.13.0-alpha.1        # the kernel tag the module is built against
+      kernel-ref: v0.13.0-alpha.2        # the kernel tag the module is built against
+
+  release:
+    needs: ci
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    uses: i3cm-org/.github/.github/workflows/release.yml@29bc570e83d6ad6dc507e58fe564dd6b85eaf7f2
+    permissions:
+      contents: write
+      packages: write                  # requested by the image jobs of the shared release workflow
+    with:
+      kind: module
+      package-name: appointments
+      package-sha256: ${{ needs.ci.outputs.package-sha256 }}
+      package-artifact: ${{ needs.ci.outputs.package-artifact }}
+      tuf-entry: false                   # until the signed list exists
+    secrets:
+      I3CM_SIGNING_KEY: ${{ secrets.I3CM_SIGNING_KEY }}
+      I3CM_REGISTRY_TOKEN: ${{ secrets.I3CM_REGISTRY_TOKEN }}

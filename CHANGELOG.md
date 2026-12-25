@@ -1,0 +1,28 @@
+# Changelog
+
+Notable changes per version of the `appointments` module, newest first. i3cm is not stable before 1.0;
+read the entry of every version you skip.
+
+## 0.1.0-alpha.1 (unreleased)
+
+First version, a pre-release. Needs kernel 0.13.0-alpha.2 or later. The component is built against WIT
+`i3cm:module@0.12.0`.
+
+- Calendars of people and groups; whoever invites a group invites its members.
+- Appointments with attendees, answers, guests without an account, and series of which single occurrences
+  can be moved or left out. A new time makes earlier answers outstanding.
+- Colleagues see when someone is busy, never why. Sharing a calendar shows what its owner organizes, not
+  what they are invited to.
+- A calendar page with day, week and month, forms that name who is busy, copies, and the open tasks of the
+  module `tasks` on the day they are due.
+- Reminders by mail through the module `mail` (0.16.0-alpha.1 or later), once the administration has set up a
+  mailbox for them.
+- Appointments are frozen some time after their last occurrence, 90 days unless configured otherwise.
+
+Known limits:
+
+- Guests get no mail yet, nor does someone who is uninvited.
+- The time of a whole series is changed by ending it and starting a new one.
+- With the module `tasks` active, its own calendar stands in the menu as well.
+- In tenants with very many appointments `busyData` and the calendar page refuse periods with more than 2000
+  candidates, and reminders may come late (see `docs/developer/operations.md`).

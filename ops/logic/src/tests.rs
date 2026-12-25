@@ -1192,6 +1192,13 @@ fn an_appointment_with_participants_is_cancelled_before_it_is_deleted() {
         "appointments.cancelled"
     );
     assert!(k.direct(json!([{ "op": "delete", "id": id }])).is_ok());
+    // the kernel would let it go
+    let over = meet(&k, &[], json!({}));
+    k.w.borrow_mut().objects.get_mut(&over).unwrap().frozen = true;
+    assert_eq!(
+        error_of(k.direct(json!([{ "op": "delete", "id": over }]))),
+        "appointments.frozen"
+    );
 }
 
 #[test]
