@@ -43,6 +43,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "grant"], types: ["base:Assignment"], room: "appointments/calendars" },
     // delete: the kernel lets an account assign only rights it holds itself (profile organizer)
     { sign: "+", art: ["read", "write", "create", "delete", "place", "remove"], types: ["appointments:Appointment", "appointments:Guest", "appointments:Answer"], room: "appointments" },
+    // atAttendees: the kernel asks for place on every type of the object, also on those other modules
+    // attached to it (a task); without it nobody could be invited to such an appointment any more
+    { sign: "+", art: ["place"], types: ["*"], room: "appointments" },
     { sign: "+", art: ["read", "write", "create", "delete"], types: ["appointments:Reminder"], room: "appointments/calendars" },
     { sign: "+", art: ["read"], types: ["appointments:Config", "base:ModuleConfig"], room: "appointments" },
     { sign: "+", art: ["read"], types: ["base:Carrier", "base:Group", "base:Account", "base:Person"], room: "root" } ] },
