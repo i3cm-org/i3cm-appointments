@@ -18,6 +18,9 @@ Called with `POST /v1/modules/appointments/ops/{operation}`. Calendars and appoi
 `openCalendar`, `openCalendarFor`, `shareCalendar`, `unshareCalendar`, `retimeSeries`, `endSeries`, `respond`, `setReminder` and `settingsData` run only
 on the request of a person, not of an agent or of other code.
 
+What `changeOccurrence` and `retimeSeries` split off a series is a new appointment without the types of other
+modules: a task attached to the series stays there.
+
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
 nobody else takes part, until it is frozen. References protect their target: a series can be deleted only
 together with the occurrences moved on their own, in one order, or after them (`object.referenced`

@@ -12,7 +12,9 @@ calendar, below `appointments/calendars`:
 
 An appointment is created in the own room of its organizer. The placement rule `atAttendees` places it
 in the invited room of every calendar linked at `attendees`, and takes it out when the link ends. No
-code hands out rights per appointment.
+code hands out rights per appointment. The kernel asks the module's account for `place` on every type an
+object carries, so that account holds it on `*` in the module's rooms: an appointment with a task attached
+can be shared too, and whoever is invited still reads only the types of this module there.
 
 The calendar of a group has an invited room only. Its members read what lies there, and each answers
 with a calendar of their own. Someone who joins the group later sees its earlier invitations as well.
