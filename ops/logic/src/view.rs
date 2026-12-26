@@ -294,7 +294,7 @@ pub fn appointment(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .map(|(c, r)| row(c, Some(r.clone())))
         .collect();
     let guests = guests_of(host, &view, a)?;
-    let may_change = !is_frozen(&view) && host.may(id, "write")?;
+    let may_change = !is_frozen(&view) && host.may(id, crate::invite::WRITE)?;
     // the occurrences moved on their own that still stand: what is done to the series means them as well
     let mut moved = vec![];
     for x in end(host, &view, "changedOccurrences")? {

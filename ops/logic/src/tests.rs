@@ -467,8 +467,17 @@ impl Host for K {
         if art == "freeze" {
             return Ok(!self.w.borrow().objects[id].held);
         }
-        // write: whoever holds the organizer profile at the first room of the object
+        // write: whoever holds the organizer profile at the first room of the object; without a type
+        // the kernel asks for every type of the object
         let w = self.w.borrow();
+        if art == "write"
+            && w.objects[id]
+                .types
+                .keys()
+                .any(|t| !t.starts_with("appointments:"))
+        {
+            return Ok(false);
+        }
         let room = w.objects[id].rooms[0].clone();
         Ok(w.objects.values().any(|a| {
             a.types
@@ -1625,6 +1634,26 @@ fn an_appointment_tells_who_is_invited_and_what_they_answered() {
     k.direct(json!([{ "op": "update", "id": id, "types": { APPOINTMENT: { "start": "2027-01-05T08:00:00Z" } } }]))
         .unwrap();
     assert_eq!(read("anna").unwrap()["throughGroups"], json!([]));
+}
+
+#[test]
+fn an_attached_task_keeps_nobody_from_changing_the_appointment() {
+    let (k, _) = office();
+    let id = meet(&k, &[], json!({ "recurrence": "FREQ=DAILY;COUNT=5" }));
+    k.w.borrow_mut()
+        .objects
+        .get_mut(&id)
+        .unwrap()
+        .types
+        .insert("tasks:Task".into(), Default::default());
+    let d = k.call("appointmentData", json!({ "id": id })).unwrap();
+    assert_eq!(d["mayChange"], json!(true));
+    assert!(d["room"].is_string());
+    k.call(
+        "skipOccurrence",
+        json!({ "id": id, "start": "2027-01-07T09:00:00Z" }),
+    )
+    .unwrap();
 }
 
 #[test]

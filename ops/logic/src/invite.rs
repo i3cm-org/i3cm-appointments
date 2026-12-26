@@ -111,8 +111,12 @@ pub fn schedule(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "id": created(&out, &a)? }))
 }
 
+/// The right to write the appointment itself. `write` alone asks for every type of the object, also
+/// those other modules attached to it, such as a task.
+pub const WRITE: &str = "write@appointments:Appointment";
+
 pub fn may_change(host: &dyn Host, id: &str) -> Result<(), String> {
-    if host.may(id, "write")? {
+    if host.may(id, WRITE)? {
         return Ok(());
     }
     Err(error(
