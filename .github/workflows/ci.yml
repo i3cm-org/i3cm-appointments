@@ -26,7 +26,7 @@ jobs:
       # the component crate only builds for wasm32-wasip2; the logic crate holds the tests
       test-command: cargo test --locked -p appointments-logic
       clippy-args: -p appointments-logic --all-targets -- -D warnings
-      kernel-ref: v0.13.0-alpha.3        # the kernel tag the module is built against
+      kernel-ref: v0.13.0-beta.1         # the kernel tag the module is built against
 
   release:
     needs: ci

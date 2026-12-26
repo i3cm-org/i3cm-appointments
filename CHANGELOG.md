@@ -5,7 +5,7 @@ read the entry of every version you skip.
 
 ## 0.1.0-alpha.1 (unreleased)
 
-First version, a pre-release. Needs kernel 0.13.0-alpha.3 or later. The component is built against WIT
+First version, a pre-release. Needs kernel 0.13.0-beta.1 or later. The component is built against WIT
 `i3cm:module@0.12.0`.
 
 - Calendars of people and groups; whoever invites a group invites its members.
