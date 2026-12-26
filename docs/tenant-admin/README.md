@@ -27,6 +27,11 @@ freeze nothing, create the configuration once and change it later like any objec
 (`POST /v1/orders`; `GET /v1/rooms` lists the ids of the rooms, `GET /v1/modules/appointments/config`
 shows the configuration.) What is frozen already stays frozen.
 
+## Accounts and groups with a calendar stay
+
+An account or a group that has a calendar cannot be deleted (`object.referenced`). Deactivate the account instead.
+For a group there is no way yet, since a calendar cannot be closed: open one only for groups that are to last.
+
 ## Reminders by mail
 
 Everyone sets under *Settings* on the calendar page how long before an appointment they get a mail. Mails go

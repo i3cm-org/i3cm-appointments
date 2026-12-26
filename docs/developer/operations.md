@@ -20,8 +20,9 @@ on the request of a person, not of an agent or of other code.
 
 An appointment is cancelled by writing `status: "cancelled"`. It can be deleted afterwards, or when
 nobody else takes part, until it is frozen. References protect their target: a series can be deleted only
-together with the occurrences moved on their own, in one order, or after them (`object.referenced` otherwise), and an account or a group that has a calendar
-cannot be deleted; deactivate the account instead.
+together with the occurrences moved on their own, in one order, or after them (`object.referenced`
+otherwise). An account or a group that has a calendar cannot be deleted. Deactivate the account instead; for
+a group there is no way yet, since a calendar cannot be closed.
 
 The kernel's order operation `clone` copies an appointment, a series with its rule. Pass as `room` the own room of
 its organizer's calendar (`ownRoom` of the `appointments:Calendar`). Whoever is invited and clones into their own

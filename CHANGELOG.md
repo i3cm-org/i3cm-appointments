@@ -25,6 +25,7 @@ First version, a pre-release. Needs kernel 0.13.0-beta.1 or later. The component
 Known limits:
 
 - Guests get no mail yet, nor does someone who is uninvited.
+- A calendar cannot be closed, so a group that has one cannot be deleted.
 - The weekday or the rule of a series is changed by ending it and starting a new one.
 - With the module `tasks` active, its own calendar stands in the menu as well.
 - In tenants with very many appointments `busyData` and the calendar page refuse periods with more than 2000
