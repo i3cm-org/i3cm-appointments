@@ -1638,8 +1638,8 @@ fn an_appointment_tells_who_is_invited_and_what_they_answered() {
 
 #[test]
 fn an_attached_task_keeps_nobody_from_changing_the_appointment() {
-    let (k, _) = office();
-    let id = meet(&k, &[], json!({ "recurrence": "FREQ=DAILY;COUNT=5" }));
+    let (k, [_, ben, ..]) = office();
+    let id = meet(&k, &[&ben], json!({ "recurrence": "FREQ=DAILY;COUNT=5" }));
     k.w.borrow_mut()
         .objects
         .get_mut(&id)
@@ -1649,11 +1649,20 @@ fn an_attached_task_keeps_nobody_from_changing_the_appointment() {
     let d = k.call("appointmentData", json!({ "id": id })).unwrap();
     assert_eq!(d["mayChange"], json!(true));
     assert!(d["room"].is_string());
-    k.call(
-        "skipOccurrence",
-        json!({ "id": id, "start": "2027-01-07T09:00:00Z" }),
-    )
-    .unwrap();
+    let skip = |who: &str, day: &str| {
+        k.as_(who).call(
+            "skipOccurrence",
+            json!({ "id": id, "start": format!("2027-01-{day}T09:00:00Z") }),
+        )
+    };
+    skip("anna", "07").unwrap();
+    assert_eq!(error_of(skip("ben", "08")), "appointments.not_organizer");
+    k.w.borrow_mut().objects.get_mut(&id).unwrap().frozen = true;
+    let d = k
+        .as_("anna")
+        .call("appointmentData", json!({ "id": id }))
+        .unwrap();
+    assert_eq!(d["mayChange"], json!(false));
 }
 
 #[test]
